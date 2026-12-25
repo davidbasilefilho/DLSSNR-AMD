@@ -15,7 +15,7 @@
   ],
   "revision": 2,
   "state": "Open",
-  "status": "Delivered: the self-updating fork (main, mine/*, patched/*), mine/1-replay-tool, and automatic prereleases for PengVIn. Speed: no own gain worth keeping; the 13% is the original's 0.1.2. Picture: the hand and the wavy outlines do not start in the network. Frame reuse measured in replay (network every frame 4.66 ms): one reused frame, split, costs 4.2 to 5.2 ms because the rebuild takes 1.7 to 2.8 ms; it loses on thin edges, uncovered areas and changing light, so it stays unused. A joint fill reading one texel instead of four in uni.comp saves 0.05 to 0.35 ms with equal difference figures; not committed because nothing here uses the feature. Running the network only on changed blocks was ruled out: 77 to 97% of blocks change between frames. Next: nothing pending here; time and picture inside the game are unchecked.",
+  "status": "Hillclimb for the four goals running. Found: in replay goal 1 holds under steady load; goal 2 holds only when the card has 14 ms or more of other work per frame; the squares do not come from the network; every central block matters without refitting (32 to 51 dB when one is skipped). Next: (1) measure the int4 level for the ViT that 0.1.1 had on RDNA 4 and 0.1.2 removed on Linux (its code and tables are still in the tree), against CC_SMALL_FP8 and today's network; (2) smaller or delayed ViT blocks with refitted weights. Weights refitted from NVIDIA's model are not committed or released before the owner agrees a plan; a cheaper network must also hold on motion, thin edges, uncovered areas and changing light in frames not used for the fit. Waiting: one game run with per-frame times of the step, done from the PengVIn side.",
   "goal": {
     "criteria": [
       {
