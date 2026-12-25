@@ -13,6 +13,7 @@
   ],
   "revision": 1,
   "state": "Open",
+  "status": "Updater done and tested; its timer runs. Next: baseline of the network on recorded frames, then trials.",
   "goal": {
     "criteria": [
       {
