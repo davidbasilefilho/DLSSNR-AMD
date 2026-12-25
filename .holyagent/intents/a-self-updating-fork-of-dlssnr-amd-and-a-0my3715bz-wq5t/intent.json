@@ -9,9 +9,11 @@
     "sem diminuir nada por enquanto",
     "main is an exact copy of the original; every change is a mine/<number>-<name> branch; a user timer applies them in order onto each channel as patched/<channel>; a conflict never breaks the last good patched/*; commits in English, naming no agents",
     "Models extracted from NVIDIA's DLL and game recordings are never committed or published; sending anything to the original project needs the owner's ok first; no overclock, undervolt, sudo, driver or system tuning; the installed PengVIn is never changed",
-    "This work covers DLSSNR-AMD itself (shaders, passes, runtime, use of history); PengVIn's side is done elsewhere and receives the patched/main commit to use"
+    "This work covers DLSSNR-AMD itself (shaders, passes, runtime, use of history); PengVIn's side is done elsewhere and receives the patched/main commit to use",
+    "no GitHub Actions that use paid minutes: no larger or paid runner, no Actions in a private repository",
+    "in all goals the picture may not get worse, and no goal may be reached by making another one worse; memory and start-up time only when they come for free; a proven gain short of a number is still released"
   ],
-  "revision": 1,
+  "revision": 2,
   "state": "Open",
   "status": "Delivered: the self-updating fork (main, mine/*, patched/*), mine/1-replay-tool, and automatic prereleases for PengVIn. Speed: no own gain worth keeping; the 13% is the original's 0.1.2. Picture: the hand and the wavy outlines do not start in the network. Frame reuse measured in replay (network every frame 4.66 ms): one reused frame, split, costs 4.2 to 5.2 ms because the rebuild takes 1.7 to 2.8 ms; it loses on thin edges, uncovered areas and changing light, so it stays unused. A joint fill reading one texel instead of four in uni.comp saves 0.05 to 0.35 ms with equal difference figures; not committed because nothing here uses the feature. Running the network only on changed blocks was ruled out: 77 to 97% of blocks change between frames. Next: nothing pending here; time and picture inside the game are unchecked.",
   "goal": {
@@ -47,18 +49,43 @@
         "source": "addition",
         "why": "checkable",
         "kind": "check"
+      },
+      {
+        "id": "c6",
+        "text": "Heavy frames: in the slowest 1% of frames the whole DLSSNR step costs at most 10% more than its own average; then 5%",
+        "source": "user",
+        "kind": "metric"
+      },
+      {
+        "id": "c7",
+        "text": "Card idling between frames, as with a 40 FPS cap: at most 5 ms for the step, without changing clocks or power settings; then 4.5 ms",
+        "source": "user",
+        "kind": "metric"
+      },
+      {
+        "id": "c8",
+        "text": "Card busy, 1920x1080: at most 3.5 ms per frame; then 3.0 ms",
+        "source": "user",
+        "kind": "metric"
+      },
+      {
+        "id": "c9",
+        "text": "Picture: what the network causes among the faults in the owner's recording is gone, shown before and after: squares in reflections, jagged lines on the roof and the bonnet, edges",
+        "source": "user",
+        "kind": "observation"
+      },
+      {
+        "id": "c10",
+        "text": "A cheaper network is no farther from NVIDIA's CC_SMALL_FP8 answer (PSNR on the same recorded frames, with and without history) than today's optimized network",
+        "source": "addition",
+        "why": "guardrail",
+        "kind": "metric"
       }
     ],
-    "issued": 5,
+    "issued": 10,
     "assumptions": [
       "RDNA 4 at 1920x1080 on RADV, network CC_SMALL_FP8_OPTIMIZED"
-    ],
-    "baseline": {
-      "summary": "RDNA 4 desktop card, 1920x1080, small_fp8_optimized, 16 recorded frames repeated 400 times: network 4.62 ms (4.62..4.66 over two runs), whole pass 4.66 ms on 0.1.2-alpha; 5.32 / 5.36 ms on 0.1.1-alpha-hotfix. Hand: breaks into blocks with the network off too; the network with history differs from without by at most 9/255. Outlines: wavy in the input already, the network adds 14% edge contrast and overshoots by up to 25/255 (p99).",
-      "evidence": "nr_replay (linux/src/tools/nr_replay.cpp) on recorded frames kept on the owner's machine",
-      "revision": 1,
-      "at": "2026-12-25T16:45:28.903Z"
-    }
+    ]
   },
   "createdAt": "2026-12-25T16:16:58.943Z"
 }
