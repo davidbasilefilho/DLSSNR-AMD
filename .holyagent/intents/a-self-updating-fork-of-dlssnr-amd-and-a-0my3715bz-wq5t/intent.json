@@ -85,7 +85,13 @@
     "issued": 10,
     "assumptions": [
       "RDNA 4 at 1920x1080 on RADV, network CC_SMALL_FP8_OPTIMIZED"
-    ]
+    ],
+    "baseline": {
+      "summary": "0.1.2-alpha, 1920x1080, small_fp8_optimized. Card busy 4.66 ms. Steady load at 40 FPS: slowest 1% at most 1.4% above the mean. Step at 40 FPS after 0 / 5 / 9 / 14 / 19 ms of other work: 7.6 / 7.3 / 6.5 / 4.7 / 4.7 ms (the card lowers its clock when mostly idle). After load rises the first 12 frames cost up to 7.2 ms. Picture: optimized is 52.84 dB from NVIDIA's network, the plain input 36.58 dB; the network's own 8-pixel pattern is at most 0.07 of a code, the same in NVIDIA's weights.",
+      "evidence": "nr_replay-style runs on recorded frames kept on the owner's machine",
+      "revision": 2,
+      "at": "2026-12-25T20:14:27.298Z"
+    }
   },
   "createdAt": "2026-12-25T16:16:58.943Z"
 }
