@@ -13,7 +13,7 @@
   ],
   "revision": 1,
   "state": "Open",
-  "status": "Updater done and tested; its timer runs. Next: baseline of the network on recorded frames, then trials.",
+  "status": "Delivered: the self-updating fork (main, mine/*, patched/*), mine/1-replay-tool, and the prerelease pengvin-0.1.2-alpha-2f861e5fdd1b; later ones publish by themselves after a compile and picture check. Speed: 28 scheduling settings and 88 shader-switch variants gave at best -5 us of 4.70 ms with an identical picture, so none was kept; the 13% gain is the original's own 0.1.2 update. Picture: the doubled hand appears with the network off too, and the outlines are wavy before the network, so both are to be looked for on PengVIn's side (upscaler, frame generation); bounding the history and limiting the overshoot were tried and dropped. Unchecked: the title's real motion vectors, and time inside the game. Next: nothing here until PengVIn's findings or a new official version ask for it.",
   "goal": {
     "criteria": [
       {
