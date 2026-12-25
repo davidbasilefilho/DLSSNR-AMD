@@ -1,0 +1,57 @@
+{
+  "id": "intent-0my3715bz-wq5t",
+  "slug": "a-self-updating-fork-of-dlssnr-amd-and-a",
+  "objective": "A self-updating fork of DLSSNR-AMD, and a Linux RDNA 4 network and runtime that costs less GPU time per frame with the same or a better picture, without the ghosted hand behind glass or the wavy bright edges",
+  "requirements": [
+    "faz os forks de projetos a parte se precisar / tipo do dlssnr / é bom ter do dlssnr pelo menos pra fazer hillclimb nele. do mesmo tipo de patch automatico nas branches de \"canal\" igual o fork do pengvin / com patched/*",
+    "lembra de tentar arrumar o fsr e dlssnr e outras coisas",
+    "uma regra geral é melhorar a performance sem piorar, ou melhorando a qualidade gráfica",
+    "sem diminuir nada por enquanto",
+    "main is an exact copy of the original; every change is a mine/<number>-<name> branch; a user timer applies them in order onto each channel as patched/<channel>; a conflict never breaks the last good patched/*; commits in English, naming no agents",
+    "Models extracted from NVIDIA's DLL and game recordings are never committed or published; sending anything to the original project needs the owner's ok first; no overclock, undervolt, sudo, driver or system tuning; the installed PengVIn is never changed",
+    "This work covers DLSSNR-AMD itself (shaders, passes, runtime, use of history); PengVIn's side is done elsewhere and receives the patched/main commit to use"
+  ],
+  "revision": 1,
+  "state": "Open",
+  "goal": {
+    "criteria": [
+      {
+        "id": "c1",
+        "text": "menos tempo de placa por quadro com a mesma imagem ou melhor, medido na mesma entrada, antes e depois",
+        "source": "user",
+        "kind": "metric"
+      },
+      {
+        "id": "c2",
+        "text": "a mão atrás do para-brisa vira um borrão por mais de meio segundo e aparece em dois lugares quando o personagem dá partida no carro: aparece limpa e uma só",
+        "source": "user",
+        "kind": "observation"
+      },
+      {
+        "id": "c3",
+        "text": "contornos claros e ondulados em frisos, limpadores e letras do carro, iguais em todos os quadros: somem",
+        "source": "user",
+        "kind": "observation"
+      },
+      {
+        "id": "c4",
+        "text": "With the same input and history, a speed change leaves the output bit-identical, or its difference is measured and judged",
+        "source": "addition",
+        "why": "guardrail",
+        "kind": "check"
+      },
+      {
+        "id": "c5",
+        "text": "The updater keeps the last good patched/main when a patch conflicts, shown in a throwaway clone",
+        "source": "addition",
+        "why": "checkable",
+        "kind": "check"
+      }
+    ],
+    "issued": 5,
+    "assumptions": [
+      "RDNA 4 at 1920x1080 on RADV, network CC_SMALL_FP8_OPTIMIZED"
+    ]
+  },
+  "createdAt": "2026-12-25T16:16:58.943Z"
+}
