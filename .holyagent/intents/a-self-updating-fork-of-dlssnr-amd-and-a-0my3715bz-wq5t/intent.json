@@ -52,7 +52,13 @@
     "issued": 5,
     "assumptions": [
       "RDNA 4 at 1920x1080 on RADV, network CC_SMALL_FP8_OPTIMIZED"
-    ]
+    ],
+    "baseline": {
+      "summary": "RDNA 4 desktop card, 1920x1080, small_fp8_optimized, 16 recorded frames repeated 400 times: network 4.62 ms (4.62..4.66 over two runs), whole pass 4.66 ms on 0.1.2-alpha; 5.32 / 5.36 ms on 0.1.1-alpha-hotfix. Hand: breaks into blocks with the network off too; the network with history differs from without by at most 9/255. Outlines: wavy in the input already, the network adds 14% edge contrast and overshoots by up to 25/255 (p99).",
+      "evidence": "nr_replay (linux/src/tools/nr_replay.cpp) on recorded frames kept on the owner's machine",
+      "revision": 1,
+      "at": "2026-12-25T16:45:28.903Z"
+    }
   },
   "createdAt": "2026-12-25T16:16:58.943Z"
 }
