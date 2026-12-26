@@ -1766,6 +1766,14 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
     // CC_SMALL_FP8_OPTIMIZED (build_network.py --network CC_SMALL_FP8_OPTIMIZED): fixed-attention.txt lists the pipelines whose window
     // attention is a fixed probability table (NR_FIXP); the table follows each one-head C=32 layer's bias.
     const bool fixed_attention = std::filesystem::exists(spv_dir + "/fixed-attention.txt");
+    // hidden-width.txt: "<block> <n>" for each window block whose MLP has n times its channels as hidden units instead of
+    // four (pipelines built with NR_HMUL=n). The model keeps the full matrices; the units used come first in every head.
+    std::map<int, int> hidden_width;
+    std::map<uint32_t, uint32_t> hidden_at;   // the expansion matrix's offset -> its hidden units
+    if (std::ifstream f(nr::u8::path(spv_dir + "/hidden-width.txt")); f)
+        for (int b, n; f >> b >> n;) hidden_width[b] = n;
+    // half-skip.txt: the pre block keeps sixteen of its channels for the post block's skip (both built with NR_SKIP16).
+    const bool half_skip = std::filesystem::exists(spv_dir + "/half-skip.txt");
     g_vkpool = {};
     if (const std::string vm = spv_dir + "/vit-kv-pool.txt"; std::filesystem::exists(vm)) {
         std::ifstream f(nr::u8::path(vm));
@@ -2048,7 +2056,7 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
             vsize[lift_key(s.block)] = std::max(vsize[lift_key(s.block)],
                                                 size_t(s.tokens) * size_t(sh.N) * (host_boundary ? 2 : 1));
             vsize[skip_key(s.block)] = std::max(vsize[skip_key(s.block)],
-                                                size_t(s.tokens) * size_t(sh.N));
+                                                size_t(s.tokens) * size_t(sh.N) / (half_skip ? 2 : 1));
             // **And its own output slot is the *pooled* one, a quarter of the
             // tokens.** Sized at the full resolution it was 66355200 B against
             // a 16711680 B capture, so `--seed-dir` rejected it every run and
@@ -2466,7 +2474,17 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
                           s.block, s.layer);
             const int C = pre || post ? 32 : s.C;
             const int heads = pre || post ? 1 : s.heads;
-            const int H = 4 * C, Hg = H / heads;
+            const int hidden = hidden_width.count(s.block) ? hidden_width.at(s.block) : 4;
+            const int H = hidden * C, Hg = H / heads;
+            // the used part of a full matrix: the first `n` of every `full` rows, or columns
+            const auto used = [&](std::vector<uint8_t> v, size_t rows, size_t cols, bool by_row) {
+                if (hidden == 4) return v;
+                const size_t full = size_t(4 * C / heads);
+                std::vector<uint8_t> o;
+                for (size_t y = 0; y < rows; ++y) for (size_t x = 0; x < cols; ++x)
+                    if ((by_row ? y : x) % full < size_t(Hg)) o.push_back(v[y * cols + x]);
+                return o;
+            };
             const int Kc = heads > 1 ? C : H;
             PushFSwin p{};
 #if NR_INT4
@@ -2494,8 +2512,9 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
 #define NR_HS_FOLDED(on, v) (v)
 #endif
             p.e_off = uint32_t(put(tin::tile_blocked(
-                load_e4m3_requantised(std::string(base) + ".mlp_expand.bin", size_t(H) * C).data(),
+                used(load_e4m3_requantised(std::string(base) + ".mlp_expand.bin", size_t(4 * C) * C), size_t(4 * C), size_t(C), true).data(),
                 size_t(H), size_t(C)), 256));
+            hidden_at[p.e_off] = uint32_t(H);
 #if NR_INT4
             // int4 layers, NR_SWI4_DIR: the multi-head MLP's expansion on int4 (fswin_t NR_SWI4). Files
             // b<block>l<layer>.x.aq.bin (C (1/step, zero)) and the .ex recovery tables (i4_obtain); with .y.aq.bin and
@@ -2581,7 +2600,8 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
             }
 #endif
             p.ct_off = uint32_t(put(tin::tile_blocked(
-                NR_HS_FOLDED(heads == 1, load_e4m3_requantised(std::string(base) + ".mlp_contract.bin", size_t(C) * Kc)).data(),
+                NR_HS_FOLDED(heads == 1, heads > 1 ? load_e4m3_requantised(std::string(base) + ".mlp_contract.bin", size_t(C) * C)
+                    : used(load_e4m3_requantised(std::string(base) + ".mlp_contract.bin", size_t(C) * (4 * C)), size_t(C), size_t(4 * C), false)).data(),
                 size_t(C), size_t(Kc)), 256));
             p.qkv_off = uint32_t(put(tin::tile_blocked(
                 load_e4m3_requantised(std::string(base) + ".qkv.bin", size_t(3 * C) * C).data(),
@@ -2591,7 +2611,7 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
                 size_t(C), size_t(C)), 256));
             p.mid_off = heads > 1
                 ? uint32_t(put(tin::tile_blocked(
-                    NR_HS_FOLDED(true, load_e4m3_requantised(std::string(base) + ".mlp_mid.bin", size_t(C) * Hg)).data(),
+                    NR_HS_FOLDED(true, used(load_e4m3_requantised(std::string(base) + ".mlp_mid.bin", size_t(C) * (4 * C / heads)), size_t(C), size_t(4 * C / heads), false)).data(),
                     size_t(C), size_t(Hg)), 256))
                 : 0u;
             {
@@ -4438,6 +4458,7 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
         };
         // Layout 2 extends layout 1 with the three grouped FFWD matrices.
         const bool pack_ffwd = weight_layout >= 2;
+        const auto hidden_of = [&](uint32_t e_off, uint32_t c) { const auto i = hidden_at.find(e_off); return size_t(i == hidden_at.end() ? 4 * c : i->second); };
         std::set<uint32_t> packed_attn;   // an attention matrix is packed once even if two dispatches share it
         for(const auto& pd:disp) {
             if(pack_ffwd && (pd.kern=="ffwd3" || pd.kern=="ffwd3w" || pd.kern=="ffwd3q")) {
@@ -4481,8 +4502,8 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
                 PushFSwin p{};
                 if(pd.push.size()<sizeof p) throw std::runtime_error("packed C32 push mismatch");
                 std::memcpy(&p,pd.push.data(),sizeof p);
-                pack_matrix(p.e_off,128,32);
-                pack_matrix(p.ct_off,32,128);
+                pack_matrix(p.e_off,hidden_of(p.e_off,32),32);
+                pack_matrix(p.ct_off,32,hidden_of(p.e_off,32));
                 pack_matrix(p.qkv_off,96,32);
                 pack_matrix(p.op_off,32,32);
                 continue;
@@ -4498,8 +4519,8 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
 #if NR_INT4
             if (!g_swi4_eoff.count(p.e_off))   // int4 layers: an int4 expansion is a record, not a matrix
 #endif
-            pack_matrix(p.e_off,4*C,C);
-            pack_matrix(p.mid_off,C,128);
+            pack_matrix(p.e_off,hidden_of(p.e_off,C),C);
+            pack_matrix(p.mid_off,C,hidden_of(p.e_off,C)/(C/32));
             pack_matrix(p.ct_off,C,C);
             pack_matrix(p.qkv_off,3*C,C);
             pack_matrix(p.op_off,C,C);

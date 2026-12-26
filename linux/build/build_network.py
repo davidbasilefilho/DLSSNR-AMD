@@ -133,6 +133,10 @@ def main():
         q4 = sorted(k for k, e in pipelines.items() if 'NR_SWQ4=1' in e['defines'])
         if q4:
             (out / 'int4-qkv.txt').write_text('\n'.join(q4) + '\n')
+        if 'NR_SKIP16=1' in pipelines['fswinimagepost32']['defines']:   # the pre block's skip holds sixteen channels
+            (out / 'half-skip.txt').write_text('1\n')
+        if i4.get('hidden'):   # window blocks with fewer hidden units (their pipelines have NR_HMUL)
+            (out / 'hidden-width.txt').write_text(''.join(f'{b} {n}\n' for b, n in i4['hidden'].items()))
         if i4.get('routes'):
             lines = []
             for r in i4['routes']:

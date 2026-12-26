@@ -250,7 +250,10 @@ float nr_fdot2mix(f16vec2 a, f16vec2 b, float acc);
 #ifndef NR_HEADS
 #define NR_HEADS 1
 #endif
-#define NR_H    (4 * NR_C)
+#ifndef NR_HMUL
+#define NR_HMUL 4
+#endif
+#define NR_H    (NR_HMUL * NR_C)
 #define NR_HD   (NR_C / NR_HEADS)       // head dim
 #define NR_WIN  64
 // Waves a workgroup, and through NR_MF the register-blocking factor. LDS is
@@ -3203,6 +3206,16 @@ shared float nr_bl[NR_WIN * NR_WIN];
 #if NR_WPW > 1
 void nr_wpw_window() {
 #else
+#if NR_SKIP16 && defined(NR_FUSED_IMAGE_OUTPUT)
+// The pre block keeps sixteen of its thirty-two full-size channels for the skip (NR_SKIP16): 0 1 3 6 and 8 9 11 14 of the
+// first group, 0 2 4 7 and 8 10 12 15 of the second. The others are zero here, as in the fit.
+fe4m3vec4[2] nr_skip16_load(uint tile, uint slot, uint lane, int k) {
+    const fe4m3vec4 w = blend_e4m3x4[(pc.blend_s_off + tile * 256u + slot * 16u + (uint(k) * 2u + lane / 16u) * 4u) / 4u];
+    const floate4m3_t z = uintBitsToFloate4m3EXT(uint8_t(0));
+    return k == 0 ? fe4m3vec4[2](fe4m3vec4(w.x, w.y, z, w.z), fe4m3vec4(z, z, w.w, z))
+                  : fe4m3vec4[2](fe4m3vec4(w.x, z, w.y, z), fe4m3vec4(w.z, z, z, w.w));
+}
+#endif
 void main() {
 #endif
 #if NR_LDS_PAD > 0

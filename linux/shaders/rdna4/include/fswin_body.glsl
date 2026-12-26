@@ -14,13 +14,13 @@
 #elif NR_SILVER_DECODER
 #undef NR_WINDOW_TILE
 #define NR_WINDOW_TILE(q) (q)
-#if NR_HWAVES || NR_C!=32 || NR_HF!=8 || NR_KCF!=8 || NR_CF!=2 || NR_MF!=4 || NR_WPF || NR_B70_HEAD || NR_STREAM_C32 || NR_ACC_F16 || NR_F16_MMA || !NR_ACT_F32 || NR_ACTIVATION_LUT || !NR_PACK_C32 || !NR_PTX_ACC
+#if NR_HWAVES || NR_C!=32 || NR_CF!=2 || NR_MF!=4 || NR_WPF || NR_B70_HEAD || NR_STREAM_C32 || NR_ACC_F16 || NR_F16_MMA || !NR_ACT_F32 || NR_ACTIVATION_LUT || !NR_PACK_C32 || !NR_PTX_ACC
 #error Unexpected single head activation layout
 #endif
 #if NR_MIXED_MLP!=0
 #error Unexpected contraction mask
 #endif
-#if !NR_ACT_F32 || NR_F16_MMA || NR_ACC_F16 || NR_ACTIVATION_LUT || NR_HWAVES || NR_C!=32 || NR_HF!=8 || !NR_PACK_C32 || NR_STREAM_C32 || NR_MIXED_MLP || defined(NR_KEEP_ACT)
+#if !NR_ACT_F32 || NR_F16_MMA || NR_ACC_F16 || NR_ACTIVATION_LUT || NR_HWAVES || NR_C!=32 || !NR_PACK_C32 || NR_STREAM_C32 || NR_MIXED_MLP || defined(NR_KEEP_ACT)
 #error Expected C32 decoder
 #endif
 #if NR_BIAS_TABLE || NR_BIAS_SEED || NR_SWIN_BIAS_F16 || NR_EXP_NOHI_HEAD == 1 || NR_QK_SCALE_FAST!=5 || NR_ATT_F16 || NR_F16_MMA || NR_WSHARE>1
@@ -54,7 +54,7 @@
 #else
 #error Unexpected shape
 #endif
-#if !NR_PERSIST || NR_C!=128 || !NR_HWAVES || !NR_ACT_F32 || NR_ACTIVATION_LUT || NR_EXPAND_GROUP!=4 || NR_HGF!=8 || NR_SWI4 || NR_DF!=2 || NR_HEADS!=4
+#if !NR_PERSIST || NR_C!=128 || !NR_HWAVES || !NR_ACT_F32 || NR_ACTIVATION_LUT || NR_EXPAND_GROUP!=4 || NR_SWI4 || NR_DF!=2 || NR_HEADS!=4
 #error Unexpected persistent head layout
 #endif
 #if !defined(NR_PACKED_EXPAND) || !(NR_PACKED_DENSE & 1) || NR_MF!=4 || NR_ACC_F16 || NR_F16_MMA || NR_DIAG_WFOLD || defined(NR_FRAGDUMP_OFF)
@@ -91,7 +91,7 @@
 #else
 #error Unexpected shape
 #endif
-#if !NR_PERSIST || NR_C!=256 || !NR_HWAVES || !NR_ACT_F32 || NR_ACTIVATION_LUT || NR_EXPAND_GROUP!=4 || NR_HGF!=8 || NR_SWI4 || NR_DF!=2 || NR_HEADS!=8
+#if !NR_PERSIST || NR_C!=256 || !NR_HWAVES || !NR_ACT_F32 || NR_ACTIVATION_LUT || NR_EXPAND_GROUP!=4 || NR_SWI4 || NR_DF!=2 || NR_HEADS!=8
 #error Unexpected persistent head layout
 #endif
 #if !defined(NR_PACKED_EXPAND) || !(NR_PACKED_DENSE & 1) || NR_MF!=4 || NR_ACC_F16 || NR_F16_MMA || NR_DIAG_WFOLD || defined(NR_FRAGDUMP_OFF)
@@ -163,7 +163,7 @@
 #elif NR_SILVER_LINE
 #undef NR_WINDOW_TILE
 #define NR_WINDOW_TILE(q) (q)
-#if !NR_HWAVES || !NR_ACT_F32 || NR_EXPAND_GROUP!=4 || NR_HGF!=8 || NR_ACTIVATION_LUT
+#if !NR_HWAVES || !NR_ACT_F32 || NR_EXPAND_GROUP!=4 || NR_ACTIVATION_LUT
 #error wrong nonlinear bank
 #endif
 #if NR_C32_QK16
@@ -260,7 +260,7 @@
 #else
 #error Unexpected shape
 #endif
-#if !NR_PERSIST || NR_C!=128 || !NR_HWAVES || !NR_ACT_F32 || NR_ACTIVATION_LUT || NR_EXPAND_GROUP!=4 || NR_HGF!=8 || NR_SWI4 || NR_DF!=2 || NR_HEADS!=4
+#if !NR_PERSIST || NR_C!=128 || !NR_HWAVES || !NR_ACT_F32 || NR_ACTIVATION_LUT || NR_EXPAND_GROUP!=4 || NR_SWI4 || NR_DF!=2 || NR_HEADS!=4
 #error Unexpected persistent head layout
 #endif
 #if NR_BIAS_TABLE || NR_BIAS_SEED || NR_SWIN_BIAS_F16 || NR_EXP_NOHI_HEAD == 1 || NR_QK_SCALE_FAST!=5 || NR_ATT_F16 || NR_F16_MMA || NR_WSHARE>1
@@ -294,7 +294,7 @@
 #else
 #error Unexpected shape
 #endif
-#if !NR_PERSIST || NR_C!=64 || !NR_HWAVES || !NR_ACT_F32 || NR_ACTIVATION_LUT || NR_EXPAND_GROUP!=4 || NR_HGF!=8 || NR_SWI4 || NR_DF!=2 || NR_HEADS!=2
+#if !NR_PERSIST || NR_C!=64 || !NR_HWAVES || !NR_ACT_F32 || NR_ACTIVATION_LUT || NR_EXPAND_GROUP!=4 || NR_SWI4 || NR_DF!=2 || NR_HEADS!=2
 #error Unexpected persistent head layout
 #endif
 #if NR_BIAS_TABLE || NR_BIAS_SEED || NR_SWIN_BIAS_F16 || NR_EXP_NOHI_HEAD == 1 || NR_QK_SCALE_FAST!=5 || NR_ATT_F16 || NR_F16_MMA || NR_WSHARE>1
@@ -786,8 +786,12 @@
         for (int m = 0; m < NR_MF; ++m)
             for (int k = 0; k < NR_CF; ++k) {
                 const uint nr_stile = (uint(nr_ry0) + (uint(m) >> 1u)) * nr_stw + uint(nr_rx0) + (uint(m) & 1u);
+#if NR_SKIP16
+                const fe4m3vec4 sv4[2] = nr_skip16_load(nr_stile, nr_slot, lane, k);
+#else
                 const uint saddr = pc.blend_s_off + (nr_stile * uint(NR_CF) + uint(k)) * 256u + nr_slot * 16u + rbase;
                 const fe4m3vec4 sv4[2] = {blend_e4m3x4[saddr / 4u], blend_e4m3x4[saddr / 4u + 1u]};
+#endif
                 const uint nr_sup = (gl_SubgroupInvocationID & 0x1Au) | (uint(m) & 1u) | ((uint(m) >> 1u) << 2u);
 #if NR_GAIN_U4
                 const uvec4 nr_gs4 = wgt_u4[(pc.blend_g_off + uint(k) * 16u + rbase) >> 3u];
@@ -835,8 +839,13 @@
             fe4m3vec4 pv4[2], sv4[2];
             for (int v=0;v<2;++v) {
                 pv4[v]=blend_e4m3x4[paddr/4u+uint(v)];
+#if !NR_SKIP16
                 sv4[v]=blend_e4m3x4[saddr/4u+uint(v)];
+#endif
             }
+#if NR_SKIP16
+            sv4=nr_skip16_load(stile,slot,lane,k);
+#endif
 #endif
 #if NR_POST_BLEND_PK && NR_BLEND_VECTOR_LOAD
             // The same blend two channels an instruction. The shipped
@@ -2943,7 +2952,7 @@ if (h == 0 || h == 1 || h == 2 || h == 3) { const fe4m3vec2 qp = nr_quant_pair32
                     NR_MMA(nr_c32[n][m],row,NR_EQ(m,k));
             }
         }
-    for(int h=1;h<1+1;++h) {
+    for(int h=1;h<(1<NR_HF?1+1:0);++h) {
         NR_ACCF a[NR_MF];
         for (int m = 0; m < NR_MF; ++m) a[m] = NR_ACCZERO;
         for (int k = 0; k < NR_CF; ++k) {
@@ -3023,7 +3032,7 @@ if (h == 0 || h == 1 || h == 2 || h == 3) { const fe4m3vec2 qp = nr_quant_pair32
 #endif
     }
 
-        for(int k=1; k<1+1; ++k) {
+        for(int k=1; k<(1<NR_KCF?1+1:0); ++k) {
             for(int n=0;n<NR_CF;++n) {
 
                 NR_OPA row;
@@ -3032,7 +3041,7 @@ if (h == 0 || h == 1 || h == 2 || h == 3) { const fe4m3vec2 qp = nr_quant_pair32
                     NR_MMA(nr_c32[n][m],row,NR_EQ(m,k));
             }
         }
-    for(int h=2;h<2+1;++h) {
+    for(int h=2;h<(2<NR_HF?2+1:0);++h) {
         NR_ACCF a[NR_MF];
         for (int m = 0; m < NR_MF; ++m) a[m] = NR_ACCZERO;
         for (int k = 0; k < NR_CF; ++k) {
@@ -3112,7 +3121,7 @@ if (h == 0 || h == 1 || h == 2 || h == 3) { const fe4m3vec2 qp = nr_quant_pair32
 #endif
     }
 
-        for(int k=2; k<2+1; ++k) {
+        for(int k=2; k<(2<NR_KCF?2+1:0); ++k) {
             for(int n=0;n<NR_CF;++n) {
 
                 NR_OPA row;
@@ -3121,7 +3130,7 @@ if (h == 0 || h == 1 || h == 2 || h == 3) { const fe4m3vec2 qp = nr_quant_pair32
                     NR_MMA(nr_c32[n][m],row,NR_EQ(m,k));
             }
         }
-    for(int h=3;h<3+1;++h) {
+    for(int h=3;h<(3<NR_HF?3+1:0);++h) {
         NR_ACCF a[NR_MF];
         for (int m = 0; m < NR_MF; ++m) a[m] = NR_ACCZERO;
         for (int k = 0; k < NR_CF; ++k) {
@@ -3201,7 +3210,7 @@ if (h == 0 || h == 1 || h == 2 || h == 3) { const fe4m3vec2 qp = nr_quant_pair32
 #endif
     }
 
-        for(int k=3; k<3+1; ++k) {
+        for(int k=3; k<(3<NR_KCF?3+1:0); ++k) {
             for(int n=0;n<NR_CF;++n) {
 
                 NR_OPA row;
@@ -3210,7 +3219,7 @@ if (h == 0 || h == 1 || h == 2 || h == 3) { const fe4m3vec2 qp = nr_quant_pair32
                     NR_MMA(nr_c32[n][m],row,NR_EQ(m,k));
             }
         }
-    for(int h=4;h<4+1;++h) {
+    for(int h=4;h<(4<NR_HF?4+1:0);++h) {
         NR_ACCF a[NR_MF];
         for (int m = 0; m < NR_MF; ++m) a[m] = NR_ACCZERO;
         for (int k = 0; k < NR_CF; ++k) {
@@ -3290,7 +3299,7 @@ if (h == 0 || h == 1 || h == 2 || h == 3) { const fe4m3vec2 qp = nr_quant_pair32
 #endif
     }
 
-        for(int k=4; k<4+1; ++k) {
+        for(int k=4; k<(4<NR_KCF?4+1:0); ++k) {
             for(int n=0;n<NR_CF;++n) {
 
                 NR_OPA row;
@@ -3299,7 +3308,7 @@ if (h == 0 || h == 1 || h == 2 || h == 3) { const fe4m3vec2 qp = nr_quant_pair32
                     NR_MMA(nr_c32[n][m],row,NR_EQ(m,k));
             }
         }
-    for(int h=5;h<5+1;++h) {
+    for(int h=5;h<(5<NR_HF?5+1:0);++h) {
         NR_ACCF a[NR_MF];
         for (int m = 0; m < NR_MF; ++m) a[m] = NR_ACCZERO;
         for (int k = 0; k < NR_CF; ++k) {
@@ -3379,7 +3388,7 @@ if (h == 0 || h == 1 || h == 2 || h == 3) { const fe4m3vec2 qp = nr_quant_pair32
 #endif
     }
 
-        for(int k=5; k<5+1; ++k) {
+        for(int k=5; k<(5<NR_KCF?5+1:0); ++k) {
             for(int n=0;n<NR_CF;++n) {
 
                 NR_OPA row;
@@ -3388,7 +3397,7 @@ if (h == 0 || h == 1 || h == 2 || h == 3) { const fe4m3vec2 qp = nr_quant_pair32
                     NR_MMA(nr_c32[n][m],row,NR_EQ(m,k));
             }
         }
-    for(int h=6;h<6+1;++h) {
+    for(int h=6;h<(6<NR_HF?6+1:0);++h) {
         NR_ACCF a[NR_MF];
         for (int m = 0; m < NR_MF; ++m) a[m] = NR_ACCZERO;
         for (int k = 0; k < NR_CF; ++k) {
@@ -3468,7 +3477,7 @@ if (h == 0 || h == 1 || h == 2 || h == 3) { const fe4m3vec2 qp = nr_quant_pair32
 #endif
     }
 
-        for(int k=6; k<6+1; ++k) {
+        for(int k=6; k<(6<NR_KCF?6+1:0); ++k) {
             for(int n=0;n<NR_CF;++n) {
 
                 NR_OPA row;
@@ -3477,7 +3486,7 @@ if (h == 0 || h == 1 || h == 2 || h == 3) { const fe4m3vec2 qp = nr_quant_pair32
                     NR_MMA(nr_c32[n][m],row,NR_EQ(m,k));
             }
         }
-    for(int h=7;h<7+1;++h) {
+    for(int h=7;h<(7<NR_HF?7+1:0);++h) {
         NR_ACCF a[NR_MF];
         for (int m = 0; m < NR_MF; ++m) a[m] = NR_ACCZERO;
         for (int k = 0; k < NR_CF; ++k) {
@@ -3557,7 +3566,7 @@ if (h == 0 || h == 1 || h == 2 || h == 3) { const fe4m3vec2 qp = nr_quant_pair32
 #endif
     }
 
-        for(int k=7; k<7+1; ++k) {
+        for(int k=7; k<(7<NR_KCF?7+1:0); ++k) {
             for(int n=0;n<NR_CF;++n) {
 
                 NR_OPA row;
@@ -4502,7 +4511,7 @@ for(int m=0;m<NR_MF;++m) NR_EQ(m,7)=NR_EQ(m,6);
         const NR_F16 hscale = NR_F16(wgt_f32[pc.s_off + uint(hh)]);
         NR_QK_OPB qb[NR_MF][NR_DF];
 #if NR_SILVER && !(NR_SILVER_ALT || NR_SILVER_LINE || NR_SILVER_POST)
-#if !NR_PACKED_SWIN_MATH || NR_WIN!=64 || !NR_QUANT_PAIRED || !NR_BAKED_EXP_BIAS || NR_FIXP || !NR_PROB_BOUNDED
+#if !NR_PACKED_SWIN_MATH || NR_WIN!=64 || !NR_QUANT_PAIRED || !NR_BAKED_EXP_BIAS || !NR_PROB_BOUNDED
 #error Unsupported probability topology
 #endif
 
@@ -7344,9 +7353,16 @@ for(int m=0;m<NR_MF;++m) NR_EQ(m,7)=NR_EQ(m,6);
             // `tile_blocked`'s `(r%16)*16 + (k%16)`.
 #if NR_IMAGE
             if (!NR_TOOB((tok0 + uint(m) * 16u) / 16u))
+#if NR_SKIP16
+            // Sixteen of the channels, the ones the post block's skip weighs: one dword a lane and group.
+            act_e4m3x4[(pc.o_off + nr_tile_base(NR_WINDOW_TILE((tok0 + uint(m) * 16u) / 16u)) / 2u
+                        + (lane % 16u) * 16u + (uint(n) * 2u + lane / 16u) * 4u) / 4u]
+                = n == 0 ? fe4m3vec4(of[0], of[1], of[3], of[6]) : fe4m3vec4(of[0], of[2], of[4], of[7]);
+#else
             NR_STORE_ACC_COL(of, act_e4m3,
                              pc.o_off + nr_tile_base(NR_WINDOW_TILE((tok0 + uint(m) * 16u) / 16u))
                              + uint(n) * 256u, 16u);
+#endif
 #else
             NR_STORE_ACC_COL(of, act_e4m3, pc.o_off + wbase
                              + (tok0 + uint(m) * 16u) * uint(NR_C) + uint(n) * 16u,
