@@ -419,7 +419,8 @@ bool open_model_pack(const std::string& file, const std::string& root, std::stri
     return true;
 }
 static std::recursive_mutex g_build_lock;
-std::vector<uint8_t> slurp(const std::string& p) {
+// A model file, or its first `most` bytes.
+std::vector<uint8_t> slurp(const std::string& p, size_t most = SIZE_MAX) {
     if (std::getenv("NR_WEIGHT_TRACE")) std::fprintf(stderr, "weight-read %s\n", p.c_str());
     std::lock_guard<std::recursive_mutex> pack_read(g_pack_lock);   // (g_pack: another thread's build may be opening a pack)
     if (!g_pack.file.empty() && p.size() > g_pack.root.size() &&
@@ -431,7 +432,7 @@ std::vector<uint8_t> slurp(const std::string& p) {
         if (it == g_pack.index.end()) it = g_pack.index.find(name);
         if (it == g_pack.index.end()) return {};
         std::ifstream f(nr::u8::path(g_pack.file), std::ios::binary);
-        std::vector<uint8_t> v(size_t(it->second.second));
+        std::vector<uint8_t> v(std::min(most, size_t(it->second.second)));
         if (!f.seekg(std::streamoff(it->second.first)) ||
             !f.read(reinterpret_cast<char*>(v.data()), std::streamsize(v.size())))   // listed, not read: never "absent"
             throw std::runtime_error("model pack: " + name + " could not be read from " + g_pack.file);
@@ -1386,12 +1387,39 @@ static bool tc_big_barrier(const std::string& p, const std::string& q, bool big_
 // See `nrvk::Context::adopt`. With a fresh `ctx` this is exactly what `main`
 // did; with an adopted one the same 171 dispatches record into the host's own
 // command buffer.
-// The weight arena on the host, in pieces: 4 MB chunks, so no allocation is larger than that (a 32-bit game's
+// Pair adjacent output-channel fragments of a tiled matrix (manifest v2 layouts 1/2).
+static void pack_pairs(uint8_t* w, size_t N, size_t K) {
+    const std::vector<uint8_t> orig(w, w + N * K);
+    for(size_t n=0;n<N/16;n+=2) for(size_t k=0;k<K/16;++k)
+        for(size_t lane=0;lane<32;++lane) for(size_t j=0;j<2;++j) {
+            const size_t src=((n+j)*(K/16)+k)*256+(lane%16)*16+(lane/16)*8;
+            const size_t dst=((n/2)*(K/16)+k)*512+lane*16+j*8;
+            std::memcpy(w + dst, &orig[src], 8);
+        }
+}
+
+// The same pairs, each fragment kept in its own 16x16 tile (RDNA3's grouped FFWD matrices).
+static void pack_plain_tiles(uint8_t* w, size_t N, size_t K) {
+    const std::vector<uint8_t> orig(w, w + N * K);
+    for (size_t n = 0; n < N / 16; ++n) for (size_t k = 0; k < K / 16; ++k)
+        std::memcpy(w + ((n / 2) * (K / 16) + k) * 512 + (n % 2) * 256, &orig[(n * (K / 16) + k) * 256], 256);
+}
+
+// Swap the k pairs in the odd rows of each 16x16 tile (RDNA3, NR_OP_KSWAP).
+static void swap_odd_rows_k(uint8_t* w, size_t rows, size_t K) {
+    for (size_t tile = 0; tile < rows * K / 256; ++tile)
+        for (size_t r = 1; r < 16; r += 2) for (size_t k = 0; k < 16; k += 2)
+            std::swap(w[tile * 256 + r * 16 + k], w[tile * 256 + r * 16 + k + 1]);
+}
+
+// The weight arena on the host, in pieces: small chunks, so no allocation is large (a 32-bit game's
 // address space is small and fragmented). A chunk nothing was written to holds zeros without memory (the noise
-// field's region), and the arena-layout probe only counts - it needs the offsets, not the bytes.
+// field's region), and the arena-layout probe only counts - it needs the offsets, not the bytes. The big matrices
+// (append_late) are only a size and a way to make them until read() wants them: the upload makes one after the other
+// into its staging pieces, so the ~115 MB are read from the model once and never sit in RAM together.
 class WeightBlob {
 public:
-    static constexpr size_t kChunk = size_t(4) << 20;
+    static constexpr size_t kChunk = size_t(64) << 10, kPiece = size_t(4) << 20;   // kPiece: what a reader asks for at a time
     explicit WeightBlob(bool count_only) : count_only_(count_only) {}
     size_t size() const { return size_; }
     // Grow to `n` (zeros). Never shrinks.
@@ -1408,6 +1436,33 @@ public:
         size_ = off + n;
         return off;
     }
+    using Bytes = std::vector<uint8_t>;
+    // Append `n` bytes that `make` returns when they are read. It runs after the build's locals are gone: capture values.
+    size_t append_late(size_t n, size_t align, std::function<Bytes()> make) {
+        const size_t off = append_zeros(n, align);
+        if (!count_only_) late_[off] = {n, std::move(make)};
+        return off;
+    }
+    // Let `f` change the rows x cols matrix at `off` in place: now, or once it is made.
+    void transform(size_t off, void (*f)(uint8_t*, size_t, size_t), size_t rows, size_t cols) {
+        if (count_only_) return;
+        const size_t n = rows * cols;
+        auto l = late_.upper_bound(off);
+        if (l != late_.begin() && off < (--l)->first + l->second.bytes) {
+            const size_t at = off - l->first;
+            if (at + n > l->second.bytes) throw std::runtime_error("weight matrix size");
+            l->second.make = [make = std::move(l->second.make), f, rows, cols, at] {
+                Bytes b = make();
+                f(b.data() + at, rows, cols);
+                return b;
+            };
+            return;
+        }
+        Bytes b(n);
+        read(off, b.data(), n);
+        f(b.data(), rows, cols);
+        write(off, b.data(), n);
+    }
     void write(size_t off, const void* src, size_t n) {
         if (off + n > size_) size_ = off + n;
         if (count_only_) return;
@@ -1421,6 +1476,7 @@ public:
         }
     }
     void read(size_t off, void* dst, size_t n) const {
+        const size_t n0 = n;
         auto d = static_cast<uint8_t*>(dst);
         while (n) {
             const size_t c = off / kChunk, o = off % kChunk, k = std::min(n, kChunk - o);
@@ -1428,9 +1484,26 @@ public:
             else std::memset(d, 0, k);
             off += k; d += k; n -= k;
         }
+        const size_t from = off - n0;
+        d = static_cast<uint8_t*>(dst);
+        auto l = late_.upper_bound(from);
+        if (l != late_.begin()) --l;
+        for (; l != late_.end() && l->first < off; ++l) {
+            const size_t a = std::max(from, l->first), b = std::min(off, l->first + l->second.bytes);
+            if (a >= b) continue;
+            if (made_at_ != l->first) {   // a piece may end inside a matrix: the next one starts with it
+                made_ = l->second.make(); made_at_ = l->first;
+                if (made_.size() != l->second.bytes) throw std::runtime_error("weight matrix size");
+            }
+            std::memcpy(d + (a - from), made_.data() + (a - l->first), b - a);
+        }
     }
-    void clear() { chunks_.clear(); chunks_.shrink_to_fit(); size_ = 0; }
+    void clear() { chunks_.clear(); chunks_.shrink_to_fit(); late_.clear(); made_ = {}; made_at_ = SIZE_MAX; size_ = 0; }
 private:
+    struct Late { size_t bytes; std::function<Bytes()> make; };
+    std::map<size_t, Late> late_;       // by offset
+    mutable Bytes made_;                // the last one made
+    mutable size_t made_at_ = SIZE_MAX;
     bool count_only_;
     size_t size_ = 0;
     std::vector<std::unique_ptr<uint8_t[]>> chunks_;
@@ -1564,6 +1637,8 @@ struct NrSession {
     bool plan_only = false;
     // The arenas' room by area against this build's own need (>= 1), for plans of bigger working extents.
     double capacity = 1.0;
+    static constexpr uint64_t kHashStart = 1469598103934665603ull;
+    void hash_weights(size_t off, const std::vector<uint8_t>& piece);
     // The weight blob past weights_end (noise field, records) and a hash of the weights before it.
     std::vector<uint8_t> tail;
     uint64_t weights_hash = 0;
@@ -2441,13 +2516,17 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
 
     // ---- weights -----------------------------------------------------------
     //
-    // The weight arena on the host (WeightBlob: 4 MB chunks, zeros free; the arena
+    // The weight arena on the host (WeightBlob: zeros free; the arena
     // probe only counts). Logged before and after, so a log that stops between them
     // says the weights were where the build ran out.
     nr::logf("unpacking weights from %s", unp.c_str());
     WeightBlob wblob(arena_probe);
     g_noise_jobs.clear();   // this lowering's own; the arena probe ran its own before
     auto put = [&](const std::vector<uint8_t>& v, size_t a) { return wblob.append(v.data(), v.size(), a); };
+    // The matrix `make` returns row by row, in 16x16 tiles, when the upload wants it (WeightBlob::append_late).
+    auto put_matrix = [&](size_t rows, size_t cols, std::function<std::vector<uint8_t>()> make) {
+        return wblob.append_late(rows * cols, 256, [=] { return tin::tile_blocked(make().data(), rows, cols); });
+    };
     uint32_t act_lut_off = 0;
     if (math_profile >= 1) {
         const auto& table = nr::detail::activation_lut_v1;
@@ -2518,9 +2597,8 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
 #else
 #define NR_HS_FOLDED(on, v) (v)
 #endif
-            p.e_off = uint32_t(put(tin::tile_blocked(
-                load_e4m3_requantised(std::string(base) + ".mlp_expand.bin", size_t(H) * C).data(),
-                size_t(H), size_t(C)), 256));
+            p.e_off = uint32_t(put_matrix(size_t(H), size_t(C), [file = std::string(base) + ".mlp_expand.bin", H, C] {
+                return load_e4m3_requantised(file, size_t(H) * C); }));
 #if NR_INT4
             // int4 layers, NR_SWI4_DIR: the multi-head MLP's expansion on int4 (fswin_t NR_SWI4). Files
             // b<block>l<layer>.x.aq.bin (C (1/step, zero)) and the .ex recovery tables (i4_obtain); with .y.aq.bin and
@@ -2608,9 +2686,8 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
             p.ct_off = uint32_t(put(tin::tile_blocked(
                 NR_HS_FOLDED(heads == 1, load_e4m3_requantised(std::string(base) + ".mlp_contract.bin", size_t(C) * Kc)).data(),
                 size_t(C), size_t(Kc)), 256));
-            p.qkv_off = uint32_t(put(tin::tile_blocked(
-                load_e4m3_requantised(std::string(base) + ".qkv.bin", size_t(3 * C) * C).data(),
-                size_t(3 * C), size_t(C)), 256));
+            p.qkv_off = uint32_t(put_matrix(size_t(3 * C), size_t(C), [file = std::string(base) + ".qkv.bin", C] {
+                return load_e4m3_requantised(file, size_t(3 * C) * C); }));
             p.op_off = uint32_t(put(tin::tile_blocked(
                 load_e4m3_requantised(std::string(base) + ".attn_out_proj.bin", size_t(C) * C).data(),
                 size_t(C), size_t(C)), 256));
@@ -3632,7 +3709,7 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
             std::snprintf(base, sizeof base,
                           "%s/inventory/weights/block%d.layer%d.layer.bin",
                           unp.c_str(), s.block, s.layer - 1);
-            const std::vector<uint8_t> qrec = slurp(base);
+            const std::vector<uint8_t> qrec = slurp(base, 128);
             if (qrec.size() < 128) {
                 std::fprintf(stderr, "b%dl%d: QKV record is %zu B, need >= 128\n",
                              s.block, s.layer, qrec.size());
@@ -3667,44 +3744,25 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
             // One record blob, three bit-scattered matrices, eight groups.
             std::snprintf(base, sizeof base, "%s/inventory/weights/block%d.layer%d.layer.bin",
                           unp.c_str(), s.block, s.layer);
-            const std::vector<uint8_t> rec = slurp(base);
-            if (rec.size() < 524288) {
-                std::fprintf(stderr, "b%dl%d: record is %zu B, need 524288\n",
-                             s.block, s.layer, rec.size());
-                return 1;
-            }
-            std::vector<uint8_t> A(FF_GROUPS * FF_R * FF_K),
-                                 Q0(FF_GROUPS * FF_J * FF_R),
-                                 Q2(FF_GROUPS * FF_OUT * FF_J);
-            for (size_t g = 0; g < FF_GROUPS; ++g) {
-                for (size_t r = 0; r < FF_R; ++r)
-                    for (size_t k = 0; k < FF_K; ++k)
-                        A[(g * FF_R + r) * FF_K + k] = rec[ff_a(int(g), int(r), int(k))];
-                for (size_t j = 0; j < FF_J; ++j)
-                    for (size_t r = 0; r < FF_R; ++r)
-                        Q0[(g * FF_J + j) * FF_R + r] = rec[ff_q0(int(g), int(j), int(r))];
-                for (size_t n = 0; n < FF_OUT; ++n)
-                    for (size_t j = 0; j < FF_J; ++j)
-                        Q2[(g * FF_OUT + n) * FF_J + j] = rec[ff_q2(int(g), int(n), int(j))];
-            }
+            // The kernel indexes each group at a fixed stride, so each tensor's groups are contiguous.
+            const auto put_groups = [&](size_t rows, size_t cols, size_t (*at)(int, int, int)) {
+                return uint32_t(wblob.append_late(FF_GROUPS * rows * cols, 256, [file = std::string(base), rows, cols, at] {
+                    const std::vector<uint8_t> rec = slurp(file);
+                    if (rec.size() < 524288) throw std::runtime_error("weight file is missing or truncated: " + file);
+                    std::vector<uint8_t> all, group(rows * cols);
+                    for (size_t g = 0; g < FF_GROUPS; ++g) {
+                        for (size_t r = 0; r < rows; ++r)
+                            for (size_t k = 0; k < cols; ++k) group[r * cols + k] = rec[at(int(g), int(r), int(k))];
+                        const std::vector<uint8_t> tiles = tin::tile_blocked(group.data(), rows, cols);
+                        all.insert(all.end(), tiles.begin(), tiles.end());
+                    }
+                    return all;
+                }));
+            };
             PushFfwd3 p{};
-            // The kernel indexes each group at a fixed stride, so the three
-            // tensors are contiguous per group and the offsets are the bases.
-            std::vector<uint8_t> ab, q0b, q2b;
-            for (size_t g = 0; g < FF_GROUPS; ++g) {
-                const std::vector<uint8_t> ta =
-                    tin::tile_blocked(&A[g * FF_R * FF_K], FF_R, FF_K);
-                const std::vector<uint8_t> t0 =
-                    tin::tile_blocked(&Q0[g * FF_J * FF_R], FF_J, FF_R);
-                const std::vector<uint8_t> t2 =
-                    tin::tile_blocked(&Q2[g * FF_OUT * FF_J], FF_OUT, FF_J);
-                ab.insert(ab.end(), ta.begin(), ta.end());
-                q0b.insert(q0b.end(), t0.begin(), t0.end());
-                q2b.insert(q2b.end(), t2.begin(), t2.end());
-            }
-            p.a_off  = uint32_t(put(ab, 256));
-            p.q0_off = uint32_t(put(q0b, 256));
-            p.q2_off = uint32_t(put(q2b, 256));
+            p.a_off  = put_groups(FF_R, FF_K, ff_a);
+            p.q0_off = put_groups(FF_J, FF_R, ff_q0);
+            p.q2_off = put_groups(FF_OUT, FF_J, ff_q2);
             p.x_off = uint32_t(voff[x_src(s)]);
             p.o_off = uint32_t(voff[key_of(s.block, s.layer)]);
             // **The domain is the tile grid, not the window grid.** NVIDIA's
@@ -3737,12 +3795,12 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
             std::snprintf(base, sizeof base, "%s/unpacked-splitswin/block%d.layer%d.layer",
                           unp.c_str(), s.block, s.layer);
             PushAttn p{};
-            const std::vector<uint8_t> qkv = slurp(std::string(base) + ".qkv.bin");
-            if (qkv.size() < 1536u * 512u) {
-                std::fprintf(stderr, "b%dl%d: qkv is %zu B\n", s.block, s.layer, qkv.size());
-                return 1;
-            }
-            p.w_off = uint32_t(put(tin::tile_blocked(qkv.data(), 1536, 512), 256));
+            const auto read_qkv = [file = std::string(base) + ".qkv.bin"] {
+                std::vector<uint8_t> qkv = slurp(file);
+                if (qkv.size() < 1536u * 512u) throw std::runtime_error("weight file is missing or truncated: " + file);
+                return qkv;
+            };
+            p.w_off = uint32_t(put_matrix(1536, 512, read_qkv));
             std::vector<float> attn_bias;   // for the constant-head certificate below
             {
                 const std::vector<float> raw = load_f16(std::string(base) + ".attn_pos_bias.bin");
@@ -3794,7 +3852,7 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
                 char fn[512]; std::snprintf(fn, sizeof fn, "%s/b%d.attn", idir, s.block);
                 if (i4_have(fn)) {
                     char an[512]; std::snprintf(an, sizeof an, "%s/b%d.attn.aq.bin", idir, s.block);
-                    const I4Mat im = i4_obtain(fn, std::vector<uint8_t>(qkv.begin(), qkv.begin() + 1536 * 512), 1536, 512, 16, slurp(an));
+                    const I4Mat im = i4_obtain(fn, [&] { auto q = read_qkv(); q.resize(1536 * 512); return q; }(), 1536, 512, 16, slurp(an));
                     const auto& q = im.q; const auto& scb = im.sc;
                     if (q.size() != 1536u * 512u || scb.size() != 1536u * 8u) throw std::runtime_error("NR_I4_DIR: attn w4/sc size");
                     const size_t kb = 256, nrec = kb / 32;
@@ -3889,29 +3947,37 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
             // one [3C][C] `weight.bin`, so it is concatenated here in the order
             // the fused Swin family also uses - Q, then K, then V, which is what
             // `attn.comp`'s `hrow = h*96` with Q at +0, K at +32, V at +64 says.
-            std::vector<uint8_t> w = slurp(std::string(base) + ".weight.bin");
-            if (w.empty()) {
-                for (const char* part : {".q.bin", ".k.bin", ".v.bin"}) {
-                    const std::vector<uint8_t> t = slurp(std::string(base) + part);
-                    w.insert(w.end(), t.begin(), t.end());
+            const auto weight = [file = std::string(base), type = s.type, N = N, K = K,
+                                 record_file = unp + "/inventory/weights/block" + std::to_string(s.block) + ".layer" +
+                                               std::to_string(s.layer) + ".layer.bin"] {
+                std::vector<uint8_t> w;
+                if (type == "CCVit1DQKV") {
+                    const auto record = slurp(record_file);
+                    if (record.size() < 128 + N*K) throw std::runtime_error("short QKV record " + record_file);
+                    w.resize(N*K);
+                    for (size_t which=0; which<3; ++which)
+                        for (size_t row=0; row<1024; ++row)
+                            for (size_t k=0; k<1024; ++k)
+                                w[(which*1024+row)*1024+k] = record[vit_qkv_weight_byte(which,row,k)];
+                    return w;
                 }
-            }
-            if (s.type == "CCVit1DQKV") {
-                char record_path[1024];
-                std::snprintf(record_path, sizeof record_path,
-                              "%s/inventory/weights/block%d.layer%d.layer.bin",
-                              unp.c_str(), s.block, s.layer);
-                const auto record = slurp(record_path);
-                if (record.size() < 128 + N*K) {
-                    std::fprintf(stderr, "short QKV record %s\n", record_path);
-                    return 1;
+                w = slurp(file + ".weight.bin");
+                if (w.empty()) {
+                    for (const char* part : {".q.bin", ".k.bin", ".v.bin"}) {
+                        const std::vector<uint8_t> t = slurp(file + part);
+                        w.insert(w.end(), t.begin(), t.end());
+                    }
                 }
-                w.resize(N*K);
-                for (size_t which=0; which<3; ++which)
-                    for (size_t row=0; row<1024; ++row)
-                        for (size_t k=0; k<1024; ++k)
-                            w[(which*1024+row)*1024+k] = record[vit_qkv_weight_byte(which,row,k)];
-            }
+                if (w.size() < N * K) throw std::runtime_error("weight file is missing or truncated: " + file);
+                return w;
+            };
+            // Read now only by what changes it below: the int4 layers and --w-transpose.
+            bool weight_now = arg(argc, argv, "--w-transpose") != nullptr;
+#if NR_INT4
+            weight_now = weight_now || i4_dir() != nullptr;
+#endif
+            std::vector<uint8_t> w;
+            if (weight_now) w = weight();
 #if NR_INT4
             // int4 layers: the ViT weights as the solver saw them (canonical [N][K] e4m3), for the correction tables.
             // Kept only for the expansion and the QKV, which read them below and then drop them.
@@ -4014,11 +4080,6 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
                     }
                 }
 #endif
-            if (w.size() < N * K) {
-                std::fprintf(stderr, "b%dl%d %s: weight is %zu B, need %zu\n",
-                             s.block, s.layer, s.type.c_str(), w.size(), N * K);
-                return 1;
-            }
             // `--w-transpose B:L` reads this layer's weight as [K][N]. A square
             // weight passes every size check either way round, so orientation is
             // not checkable - only measurable. The per-output-row norm statistic
@@ -4035,7 +4096,7 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
                     std::printf("b%dl%d: weight read as [K][N]\n", s.block, s.layer);
                 }
             }
-            p.w_off = uint32_t(put(tin::tile_blocked(w.data(), N, K), 256));
+            p.w_off = uint32_t(weight_now ? put(tin::tile_blocked(w.data(), N, K), 256) : put_matrix(N, K, weight));
             if (resid) {
                 const std::vector<float> g = load_f16(std::string(base) + ".skip_weight.bin");
                 if (g.size() < N) {
@@ -4207,7 +4268,7 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
             char record_path[1024];
             std::snprintf(record_path,sizeof record_path,"%s/inventory/weights/block%d.layer%d.layer.bin",
                           unp.c_str(),s.block,s.layer);
-            const auto rec=slurp(record_path);
+            const auto rec=slurp(record_path, 128);
             std::vector<float> scales(32);
             std::memcpy(scales.data(),rec.data(),128);
             PushQkvNorm pn{p.o_off,uint32_t(voff[key_of(s.block,s.layer)]),uint32_t(s.tokens),
@@ -4360,17 +4421,7 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
             const size_t bytes=N*K;
             if(N%32 || K%16 || size_t(offset)+bytes>wblob.size())
                 throw std::runtime_error("packed weight matrix bounds");
-            std::vector<uint8_t> packed(bytes), orig(bytes);
-            wblob.read(offset, orig.data(), bytes);
-            for(size_t n=0;n<N/16;n+=2) for(size_t k=0;k<K/16;++k)
-                for(size_t lane=0;lane<32;++lane) for(size_t j=0;j<2;++j) for(size_t c=0;c<8;++c) {
-                    const size_t src=((n+j)*(K/16)+k)*256+(lane%16)*16+(lane/16)*8+c;
-                    const size_t dst=plain_tiles
-                        ? ((n/2)*(K/16)+k)*512+j*256+(lane%16)*16+(lane/16)*8+c
-                        : ((n/2)*(K/16)+k)*512+lane*16+j*8+c;
-                    packed[dst]=orig[src];
-                }
-            wblob.write(offset, packed.data(), bytes); ++packed_count;
+            wblob.transform(offset, plain_tiles ? pack_plain_tiles : pack_pairs, N, K); ++packed_count;
         };
         // Layout 2 extends layout 1 with the three grouped FFWD matrices.
         const bool pack_ffwd = weight_layout >= 2;
@@ -4430,12 +4481,7 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
                     const size_t bytes=rows*K;
                     if(rows%16 || K%16 || size_t(offset)+bytes>wblob.size())
                         throw std::runtime_error("kswap: weight matrix bounds");
-                    std::vector<uint8_t> t(bytes);
-                    wblob.read(offset, t.data(), bytes);
-                    for(size_t tile=0;tile<bytes/256;++tile)
-                        for(size_t r=1;r<16;r+=2) for(size_t k=0;k<16;k+=2)
-                            std::swap(t[tile*256+r*16+k],t[tile*256+r*16+k+1]);
-                    wblob.write(offset, t.data(), bytes);
+                    wblob.transform(offset, swap_odd_rows_k, rows, K);
                     ++kswap_count;
                 };
                 const std::string& k=pd.kern;
@@ -5487,22 +5533,26 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
         timer.mark("input-image");
         nr::logf("uploading weights: %.1f MB through a %.0f MB staging buffer",
                  double(wblob.size()) / 1e6, double(std::min<VkDeviceSize>(wblob.size(), nrvk::Context::kStageBytes)) / 1e6);
+        // RDNA3 also takes every byte read as an e4m3 code. Regions that hold f16/f32/u32 data decode to garbage
+        // there, and nothing reads them through an e4m3 view.
+        std::array<uint16_t, 256> to_f16{};
+        if (ctx.rdna3) for (int i = 0; i < 256; ++i) to_f16[size_t(i)] = tin::f_to_f16(tin::e4m3_to_f(uint8_t(i)));
+        std::vector<uint8_t> piece;   // hashed here, not in the staging memory: that is slow to read back
+        weights_hash = kHashStart;
         ctx.upload_with(wgt, 0, wblob.size(), [&](VkDeviceSize off, VkDeviceSize n, uint8_t* dst) {
-            wblob.read(size_t(off), dst, size_t(n));
+            for (size_t at = 0; at < size_t(n); at += piece.size()) {
+                piece.resize(std::min(WeightBlob::kPiece, size_t(n) - at));
+                wblob.read(size_t(off) + at, piece.data(), piece.size());
+                hash_weights(size_t(off) + at, piece);
+                std::memcpy(dst + at, piece.data(), piece.size());
+                if (ctx.rdna3)   // from the same piece, so the matrices are made once
+                    ctx.upload_with(wgt_e, (off + at) * 2, VkDeviceSize(piece.size()) * 2, [&](VkDeviceSize o, VkDeviceSize m, uint8_t* twin) {
+                        uint16_t* out = reinterpret_cast<uint16_t*>(twin);
+                        for (size_t i = 0; i < size_t(m / 2); ++i) out[i] = to_f16[piece[size_t(o / 2) + i]];
+                    });
+            }
         });
-        if (ctx.rdna3) {
-            // Every byte read as an e4m3 code. Regions that hold f16/f32/u32 data decode to
-            // garbage here, and nothing reads them through an e4m3 view.
-            std::array<uint16_t, 256> to_f16{};
-            for (int i = 0; i < 256; ++i) to_f16[size_t(i)] = tin::f_to_f16(tin::e4m3_to_f(uint8_t(i)));
-            std::vector<uint8_t> codes(size_t(nrvk::Context::kStageBytes / 2));
-            ctx.upload_with(wgt_e, 0, VkDeviceSize(wblob.size()) * 2, [&](VkDeviceSize off, VkDeviceSize n, uint8_t* dst) {
-                const size_t count = size_t(n / 2);
-                wblob.read(size_t(off / 2), codes.data(), count);
-                uint16_t* out = reinterpret_cast<uint16_t*>(dst);
-                for (size_t i = 0; i < count; ++i) out[i] = to_f16[codes[i]];
-            });
-        }
+        weights_hash ^= weights_end;
         // The extent tail is kept for the resize path (GraphCore::tail); the rest of the host copy is not needed
         // again: free it before the runtime allocates.
         keep_tail(wblob);
@@ -5818,11 +5868,20 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
     }
     // A plan ends here (the resize path): what it lowered, for build_shared.
     if (plan_only) {
-        if (weights_out) {
-            weights_out->assign(wblob.size(), 0);
-            if (!weights_out->empty()) wblob.read(0, weights_out->data(), weights_out->size());
-        }
         keep_tail(wblob);
+        if (weights_out) {
+            weights_out->resize(wblob.size());
+            if (!tail.empty()) std::memcpy(weights_out->data() + weights_end, tail.data(), tail.size());
+        }
+        weights_hash = kHashStart;
+        std::vector<uint8_t> piece(WeightBlob::kPiece);
+        for (size_t off = 0; off < weights_end; off += piece.size()) {
+            piece.resize(std::min(piece.size(), weights_end - off));
+            wblob.read(off, piece.data(), piece.size());
+            hash_weights(off, piece);
+            if (weights_out) std::memcpy(weights_out->data() + off, piece.data(), piece.size());
+        }
+        weights_hash ^= weights_end;
         core = make_core(argc, argv, spv_dir);
         return 4;
     }
@@ -5970,17 +6029,17 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
 void NrSession::keep_tail(const WeightBlob& wblob) {
     tail.assign(wblob.size() > weights_end ? wblob.size() - weights_end : 0, 0);
     if (!tail.empty()) wblob.read(weights_end, tail.data(), tail.size());
-    // FNV-1a over 8-byte words of the weights: the same at every working extent, or a plan cannot share them.
-    uint64_t h = 1469598103934665603ull, w = 0;
-    std::vector<uint8_t> chunk(WeightBlob::kChunk);
-    for (size_t off = 0; off < weights_end; off += chunk.size()) {
-        const size_t n = std::min(chunk.size(), weights_end - off);
-        wblob.read(off, chunk.data(), n);
-        size_t i = 0;
-        for (; i + 8 <= n; i += 8) { std::memcpy(&w, chunk.data() + i, 8); h = (h ^ w) * 1099511628211ull; }
-        for (; i < n; ++i) h = (h ^ chunk[i]) * 1099511628211ull;
-    }
-    weights_hash = h ^ weights_end;
+}
+
+// FNV-1a over 8-byte words of the weights: the same at every working extent, or a plan cannot share them. `piece` is the
+// blob from `off` on; pieces come in order and all but the last hold whole words.
+void NrSession::hash_weights(size_t off, const std::vector<uint8_t>& piece) {
+    const size_t n = std::min(piece.size(), weights_end > off ? weights_end - off : 0);
+    uint64_t h = weights_hash, w = 0;
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8) { std::memcpy(&w, piece.data() + i, 8); h = (h ^ w) * 1099511628211ull; }
+    for (; i < n; ++i) h = (h ^ piece[i]) * 1099511628211ull;
+    weights_hash = h;
 }
 
 std::shared_ptr<const GraphCore> NrSession::make_core(int argc, char** argv, const std::string& spv_dir) {
