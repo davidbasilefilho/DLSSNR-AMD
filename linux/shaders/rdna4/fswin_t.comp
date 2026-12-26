@@ -3086,8 +3086,11 @@ void nr_prepare_features(out NR_FRAG_B16 response[4]) {
         // the allocation and its base in [2]), or the estimator's field ([2] = 1, 1, 0, 0).
         const vec2 mv = textureLod(nr_motion,muv*nr_temporal[2].xy+nr_temporal[2].zw,0.0).xy*nr_temporal[0].yz;
         const vec2 extent = nr_temporal[1].xy;
-        const vec3 hist = nr_history_5tap(nr_history,(uv+mv)*extent,vec2(0.5),
+        vec3 hist = nr_history_5tap(nr_history,(uv+mv)*extent,vec2(0.5),
                                           extent-0.5,1.0/extent);
+#if NR_HIST_BOUND_PRE
+        hist = nr_history_bound(nr_tex,uv,rgba.rgb,vec3(0.0),hist);
+#endif
 #if NR_TEMPORAL_HPASS
         vec3 hpost = hist;
         if (moved) {
@@ -4214,8 +4217,11 @@ void main() {
 #else
         const vec2 mv=textureLod(nr_motion,uv*nr_temporal[2].xy+nr_temporal[2].zw,0.0).xy*nr_temporal[0].yz;
         const vec2 extent=nr_temporal[1].xy;
-        const vec3 hist=nr_history_5tap(nr_history,(uv+mv)*extent,vec2(0.5),
-                                        extent-0.5,1.0/extent);
+        vec3 hist=nr_history_5tap(nr_history,(uv+mv)*extent,vec2(0.5),
+                                  extent-0.5,1.0/extent);
+#if NR_HIST_BOUND_POST
+        hist=nr_history_bound(nr_src,uv,base,rgb-base,hist);
+#endif
 #endif
         // ex2(x * -log2 e) then rcp(1 + that): the original's sigmoid, verbatim.
         w=clamp(1.0/(1.0+exp(-ow))*clamp(nr_temporal[0].w,0.0,1.0),0.0,1.0);

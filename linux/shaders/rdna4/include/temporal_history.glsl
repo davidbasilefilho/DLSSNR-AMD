@@ -49,3 +49,27 @@ vec3 nr_history_5tap(sampler2D tex, vec2 pos, vec2 lo, vec2 hi, vec2 inv_size) {
     // after the per-axis clamps above it generally is not.
     return sum / (k_left + k_up + k_centre + k_down + k_right);
 }
+
+#ifndef NR_HIST_BOUND_POST
+#define NR_HIST_BOUND_POST 1
+#endif
+#ifndef NR_HIST_BOUND_PRE
+#define NR_HIST_BOUND_PRE 0
+#endif
+#ifndef NR_HIST_SLACK_K
+#define NR_HIST_SLACK_K 0.5
+#endif
+#ifndef NR_HIST_SLACK_C
+#define NR_HIST_SLACK_C 0.02
+#endif
+// The history held to what this frame shows around the pixel. A surface behind glass moves without its motion vector
+// (the vector is the glass's), so the history there is another surface's and the blend would keep it for many frames.
+// `lo` / `hi`: the 3x3 of this frame's colour; `edit`: what the network adds to this pixel, which the history also has.
+vec3 nr_history_bound(sampler2D colour, vec2 uv, vec3 centre, vec3 edit, vec3 hist) {
+    vec3 lo = centre, hi = centre;
+    #define NR_HB(dx, dy) { const vec3 n = textureLodOffset(colour, uv, 0.0, ivec2(dx, dy)).rgb; lo = min(lo, n); hi = max(hi, n); }
+    NR_HB(-1, -1) NR_HB(0, -1) NR_HB(1, -1) NR_HB(-1, 0) NR_HB(1, 0) NR_HB(-1, 1) NR_HB(0, 1) NR_HB(1, 1)
+    #undef NR_HB
+    const vec3 slack = (hi - lo) * float(NR_HIST_SLACK_K) + float(NR_HIST_SLACK_C);
+    return clamp(hist, lo + edit - slack, hi + edit + slack);
+}
