@@ -3,6 +3,7 @@
 //
 //   nr_replay <install root> <network 0-3> <width> <height> <frames.rgba>
 //             [--motion <vectors.rg16f>] [--estimate] [--out <answer.rgba>] [--warm N --repeat N] [--reset-every N]
+//             [--from <width> <height>]
 //
 // The frames are RGBA8 one after the other, the vectors one RG16F image a frame, in pixels, backward. Without --motion
 // the vectors are zero (a still camera); --estimate leaves them to the runtime's own estimator. NR_GPU picks the device.
@@ -13,10 +14,12 @@
 #include "nrvk.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -85,6 +88,18 @@ int main(int argc, char** argv) try {
     config.motion_point = true;
     nr::TemporalConfig temporal{};
     temporal.enable = true;
+    // --from <width> <height>: first the network at that extent, then this one in its memory, as after a resize.
+    std::unique_ptr<nr::Runtime> before;
+    if (const int i = find("--from"); i && i + 2 < argc) {
+        nr::RuntimeConfig first = config;
+        first.width = uint32_t(std::atoi(argv[i + 1])); first.height = uint32_t(std::atoi(argv[i + 2]));
+        before = std::make_unique<nr::Runtime>(host, first, nr::ControlMaskConfig{}, temporal);
+        nr::RuntimeConfig lowered = config;
+        lowered.plan_only = true;
+        const nr::Runtime plan(host, lowered, {}, temporal);
+        config.share = before->with_slot_of(plan.plan());
+        if (!config.share) throw std::runtime_error("the first network's memory does not take this one");
+    }
     nr::Runtime runtime(host, config, {}, temporal);
 
     VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
@@ -95,7 +110,7 @@ int main(int argc, char** argv) try {
     FILE* out = out_path ? std::fopen(out_path, "wb") : nullptr;
     if (out_path && !out) throw std::runtime_error(std::string("cannot write ") + out_path);
 
-    std::vector<double> whole, network;
+    std::vector<double> whole, network, record;   // record: the processor's time to write the step's commands
     std::vector<uint8_t> answer(frame_bytes);
     uint64_t hash = 14695981039346656037ull;   // FNV-1a of every answer
     for (size_t n = 0; n < total; ++n) {
@@ -127,8 +142,10 @@ int main(int argc, char** argv) try {
             frame.motion_scale_x = 1.0f / float(w); frame.motion_scale_y = 1.0f / float(h);
             const int every = number("--reset-every");
             frame.reset = i == 0 || (every && n % size_t(every) == 0);
+            const auto start = std::chrono::steady_clock::now();
             if (estimate) runtime.record_temporal(cmd, frame.colour, controls, {frame.reset, 0});
             else runtime.record_engine(cmd, frame, controls);
+            if (n >= warm) record.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
             wait();
             stamp(3);
         });
@@ -144,8 +161,8 @@ int main(int argc, char** argv) try {
         for (const uint8_t b : answer) hash = (hash ^ b) * 1099511628211ull;
     }
     if (out && std::fclose(out)) throw std::runtime_error("the answer was not written");
-    std::printf("%s: %.3f ms a frame, network %.3f ms (median of %zu), answers %016llx\n", c.gpu_name.c_str(), median(whole),
-                median(network), whole.size(), static_cast<unsigned long long>(hash));
+    std::printf("%s: %.3f ms a frame, network %.3f ms, recorded in %.3f ms (median of %zu), answers %016llx\n", c.gpu_name.c_str(), median(whole),
+                median(network), median(record), whole.size(), static_cast<unsigned long long>(hash));
     std::fflush(stdout);
     std::_Exit(0);   // the runtime outlives the device it was given
 } catch (const std::exception& e) {
