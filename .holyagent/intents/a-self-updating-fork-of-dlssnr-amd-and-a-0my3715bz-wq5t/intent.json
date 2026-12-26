@@ -11,9 +11,10 @@
     "Models extracted from NVIDIA's DLL and game recordings are never committed or published; sending anything to the original project needs the owner's ok first; no overclock, undervolt, sudo, driver or system tuning; the installed PengVIn is never changed",
     "This work covers DLSSNR-AMD itself (shaders, passes, runtime, use of history); PengVIn's side is done elsewhere and receives the patched/main commit to use",
     "no GitHub Actions that use paid minutes: no larger or paid runner, no Actions in a private repository",
-    "in all goals the picture may not get worse, and no goal may be reached by making another one worse; memory and start-up time only when they come for free; a proven gain short of a number is still released"
+    "in all goals the picture may not get worse, and no goal may be reached by making another one worse; memory and start-up time only when they come for free; a proven gain short of a number is still released",
+    "Every performance hillclimb here covers the processor, its use of RAM, disk and caches, RAM (first), VRAM, card time, the card's use of memory, parallel work and our own iteration (fits, builds, tests), each with a target and a stretch, without the owner repeating it"
   ],
-  "revision": 2,
+  "revision": 3,
   "state": "Open",
   "status": "In progress; no source change is uncommitted, no new goal number met, nothing new released. FINDINGS SO FAR (check and add to them). Goals 1 and 2 (heavy frames, idle card): per-frame figures from the game side are awaited; a cheaper network is the main way to both. Goal 3 (card busy): measured on the real network, timing only: fixed 64x64 probability tables in the five 32-channel window blocks (0, 1, 2, 28, 29) save 500 us of 4681, together with half-width MLPs in the decoder (blocks 22 to 29) 606 us. Tables solved by least squares, without training, in blocks 28 and 29 cost 0.10 dB without history and 0.07 dB with it. Leaving out MLPs without a refit costs 2 to 5 dB a block, so those need a refit. Closed: the global blocks one frame late (up to 7.5 dB worse), the 0.1.1 int4 levels. TOOLS: a PyTorch copy of the whole network matches the real one to 52.6 dB on whole frames (half-precision matrix products above about 260 thousand rows return garbage on this kind of card with ROCm and must be split). NEXT: end-to-end fits against NVIDIA's own answer on recorded crops, in stages (tables; decoder MLPs at half width; no MLPs in the 512-channel blocks; narrower global blocks), each judged on whole held-out frames with and without history; then shader and host support on a mine/ branch. A network with refitted weights is shown to the owner before any release. FOR THE OWNER: opening merge requests on the original project needs his GitLab login; there are none of ours open there, and the replay tool (mine/1-replay-tool) is the first candidate. Since 26 Dec he allows opening, updating and closing our patches there.",
   "goal": {
@@ -80,18 +81,54 @@
         "source": "addition",
         "why": "guardrail",
         "kind": "metric"
+      },
+      {
+        "id": "c11",
+        "text": "Processor: at most 0.12 ms a frame to record and submit the step, and 0.30 s of processor time at start-up; then 0.08 ms and 0.20 s",
+        "source": "user",
+        "kind": "metric"
+      },
+      {
+        "id": "c12",
+        "text": "How the processor uses RAM, disk and caches: the model is read from disk once and is never whole in host memory beside its upload; then only the bytes the network uses are read",
+        "source": "user",
+        "kind": "metric"
+      },
+      {
+        "id": "c13",
+        "text": "RAM: peak while the network starts at most 100 MB, then 60 MB, with the steady use not growing",
+        "source": "user",
+        "kind": "metric"
+      },
+      {
+        "id": "c14",
+        "text": "VRAM at 1920x1080 for the whole step: at most 300 MiB, then 250 MiB",
+        "source": "user",
+        "kind": "metric"
+      },
+      {
+        "id": "c15",
+        "text": "How the card uses memory: activation bytes written a frame at least 10% below the baseline, then 25%",
+        "source": "user",
+        "kind": "metric"
+      },
+      {
+        "id": "c16",
+        "text": "Parallel work: the network is ready 0.7 s after the start, then 0.5 s, and the card has no wait inside the step that a dependency does not need",
+        "source": "user",
+        "kind": "metric"
+      },
+      {
+        "id": "c17",
+        "text": "Our iteration: a fit peaks at 2.5 GB of RAM, then 2.0 GB; a saved fit takes at most 50 MB, then 10 MB; the working files take at most 30 GB, then 20 GB",
+        "source": "user",
+        "kind": "metric"
       }
     ],
-    "issued": 10,
+    "issued": 17,
     "assumptions": [
       "RDNA 4 at 1920x1080 on RADV, network CC_SMALL_FP8_OPTIMIZED"
-    ],
-    "baseline": {
-      "summary": "0.1.2-alpha, 1920x1080, small_fp8_optimized. Card busy 4.66 ms. Steady load at 40 FPS: slowest 1% at most 1.4% above the mean. Step at 40 FPS after 0 / 5 / 9 / 14 / 19 ms of other work: 7.6 / 7.3 / 6.5 / 4.7 / 4.7 ms (the card lowers its clock when mostly idle). After load rises the first 12 frames cost up to 7.2 ms. Picture: optimized is 52.84 dB from NVIDIA's network, the plain input 36.58 dB; the network's own 8-pixel pattern is at most 0.07 of a code, the same in NVIDIA's weights.",
-      "evidence": "nr_replay-style runs on recorded frames kept on the owner's machine",
-      "revision": 2,
-      "at": "2026-12-25T20:14:27.298Z"
-    }
+    ]
   },
   "createdAt": "2026-12-25T16:16:58.943Z"
 }
