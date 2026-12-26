@@ -7355,7 +7355,7 @@ for(int m=0;m<NR_MF;++m) NR_EQ(m,7)=NR_EQ(m,6);
             if (!NR_TOOB((tok0 + uint(m) * 16u) / 16u))
 #if NR_SKIP16
             // Sixteen of the channels, the ones the post block's skip weighs: one dword a lane and group.
-            act_e4m3x4[(pc.o_off + nr_tile_base(NR_WINDOW_TILE((tok0 + uint(m) * 16u) / 16u)) / 2u
+            skip_e4m3x4[(pc.o_off + nr_tile_base(NR_WINDOW_TILE((tok0 + uint(m) * 16u) / 16u)) / 2u
                         + (lane % 16u) * 16u + (uint(n) * 2u + lane / 16u) * 4u) / 4u]
                 = n == 0 ? fe4m3vec4(of[0], of[1], of[3], of[6]) : fe4m3vec4(of[0], of[2], of[4], of[7]);
 #else
