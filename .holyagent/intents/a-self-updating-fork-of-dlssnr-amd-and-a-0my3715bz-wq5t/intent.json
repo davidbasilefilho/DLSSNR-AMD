@@ -128,7 +128,13 @@
     "issued": 17,
     "assumptions": [
       "RDNA 4 at 1920x1080 on RADV, network CC_SMALL_FP8_OPTIMIZED"
-    ]
+    ],
+    "baseline": {
+      "summary": "0.1.2-alpha, 1920x1080, small_fp8_optimized, in the replay tool. Card busy 4.69 ms a frame (4.55 with the first frame's noise and no history); idle card at 40 FPS 7.6 ms; steady slowest 1% at most 1.4% above the mean. Picture 50.33 dB from NVIDIA's network without history, 50.44 with, on 26 and 8 held-out frames. Processor 0.17 ms a frame (recording and submission in the tool), 0.45 s at start-up, one thread. Model file 114 MB, its weights whole in host memory (115 MB) before the upload. RAM peak 156 MB at start-up, 56 MB steady, 24 MB of that the tool's own frames. VRAM 371 MiB: activations 167 MB, weights 117 MB, the rest images and tables (17.7 MB noise table only without per-frame noise); activations 286 MB at 2560x1440 and 566 MB at 3840x2160. Activation bytes written a frame, by the arena plan: 350 MB. Network ready 1.1 to 1.9 s after the start. Iteration: a fit peaks at 3.4 GB of RAM, a saved fit takes 450 to 900 MB, working files 38 GB.",
+      "evidence": "replay runs of the shipped runtime on recorded frames, and the runtime's own arena plan",
+      "revision": 3,
+      "at": "2026-12-26T14:30:59.897Z"
+    }
   },
   "createdAt": "2026-12-25T16:16:58.943Z"
 }
