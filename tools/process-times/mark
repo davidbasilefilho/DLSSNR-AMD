@@ -1,0 +1,4 @@
+#!/bin/bash
+# mark <words>: a stage of the process that runs this begins now. The first mark is "start VERSION", the last one "done".
+# The journal often misses the scope of a program that ends at once, so the mark names it itself.
+printf 'MESSAGE=%s\nSYSLOG_IDENTIFIER=process-stage\nRUN=%s\n' "$*" "$(sed 's|.*/||' /proc/self/cgroup)" | logger --journald 2>/dev/null || true

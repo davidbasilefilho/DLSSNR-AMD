@@ -10,12 +10,12 @@ Compare two versions of a process by their medians here, after a change that sho
 
 ## Add a process
 
-Add it to `processes.toml`, with a pattern that finds its command. To split it into stages, let the program itself say where it is:
+Add it to `processes.toml`, with a pattern that finds its command. To split it into stages, let the program itself say where it is, with the program `mark` of this folder:
 
 ```sh
-systemd-cat -t process-stage echo "start VERSION"   # a commit, or a hash of the script
-systemd-cat -t process-stage echo compile           # a stage begins
-systemd-cat -t process-stage echo done              # the run reached its end
+mark start VERSION   # a commit, or a hash of the script
+mark compile         # a stage begins
+mark done            # the run reached its end
 ```
 
 A run with marks counts only when it reached `done`. A run without marks counts unless it was stopped or took less than a third of the usual time, which is how a run that broke off looks.

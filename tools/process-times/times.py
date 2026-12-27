@@ -19,7 +19,7 @@ STAGE = "process-stage"
 
 
 def journal(since):
-    fields = "MESSAGE,USER_UNIT,_SYSTEMD_USER_UNIT,SYSLOG_IDENTIFIER"
+    fields = "MESSAGE,USER_UNIT,RUN,SYSLOG_IDENTIFIER"
     command = ["journalctl", "--user", "--no-pager", "-o", "json", f"--output-fields={fields}", "--since", since]
     with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as reader:
         for line in reader.stdout:
@@ -34,8 +34,11 @@ def runs(entries):
     for at, entry in entries:
         text = entry["MESSAGE"]
         if entry.get("SYSLOG_IDENTIFIER") == STAGE:
-            if run := alive.get(entry.get("_SYSTEMD_USER_UNIT")):
+            if run := alive.get(entry.get("RUN")):
                 run["marks"].append((at, text.strip()))
+                # The journal says nothing about the end of a scope that used little processor time.
+                if text.strip() == "done":
+                    yield alive.pop(entry["RUN"]) | {"seconds": at - run["start"]}
             continue
         unit = entry.get("USER_UNIT", "")
         if not unit.endswith(".scope"):
@@ -62,7 +65,7 @@ def group(found):
             continue
         ends = [at for at, _ in marks[1:]] + [run["start"] + run["seconds"]]
         run["stages"] = {name: end - at for (at, name), end in zip(marks[1:], ends[1:]) if name != "done"}
-        if marks:
+        if version != "no marks":
             run["stages"] = {"start": ends[0] - run["start"]} | run["stages"]
         out.setdefault(run["process"], {}).setdefault(version, []).append(run)
     for versions in out.values():
