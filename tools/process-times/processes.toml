@@ -23,3 +23,7 @@ command = 'rp/(mk|mkram)\.sh'
 [release]
 what = "patched/main built, checked for its picture and published"
 command = '(^|[/ ])dlssnr-release\.?$'
+
+[release_check]
+what = "patched/main built and checked, not published"
+command = 'dlssnr-release\S* --check'
