@@ -34,6 +34,7 @@
 #include <new>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <algorithm>
 #include <vector>
 #ifdef NR_PIPELINE_STATS
@@ -451,6 +452,7 @@ struct Context {
     // costs a compile and never a wrong pipeline.
     VkPipelineCache pipeline_cache{};
     std::string pipeline_cache_path;
+    size_t pipeline_cache_on_disk = 0;   // hash of the file's bytes, 0 without a file
 
     void load_pipeline_cache(const std::string& path) {
         if (pipeline_cache || !device) return;
@@ -467,6 +469,7 @@ struct Context {
                     f.seekg(0);
                     f.read(blob.data(), n);
                     if (!f) blob.clear();
+                    else pipeline_cache_on_disk = std::hash<std::string_view>{}({blob.data(), blob.size()});
                 }
             }
         }
@@ -478,7 +481,7 @@ struct Context {
             pipeline_cache = VK_NULL_HANDLE;
     }
 
-    // Returns the bytes written, 0 when nothing was.
+    // Returns the size of the cache on disk, 0 when it could not be written.
     size_t save_pipeline_cache() {
         if (!pipeline_cache || pipeline_cache_path.empty()) return 0;
         size_t bytes = 0;
@@ -487,6 +490,9 @@ struct Context {
         std::vector<char> blob(bytes);
         if (vkGetPipelineCacheData(device, pipeline_cache, &bytes, blob.data()) != VK_SUCCESS)
             return 0;
+        // Every start after the first ends with the bytes it loaded: writing them again would only wear the disk.
+        const size_t hash = std::hash<std::string_view>{}({blob.data(), bytes});
+        if (hash == pipeline_cache_on_disk) return bytes;
         // Through a temporary and a rename: two processes starting at once must
         // not leave a half-written file behind for the next one to read.
         const std::string tmp = pipeline_cache_path + ".tmp";
@@ -501,6 +507,7 @@ struct Context {
             nr::u8::remove(tmp);
             return 0;
         }
+        pipeline_cache_on_disk = hash;
         return bytes;
     }
 
