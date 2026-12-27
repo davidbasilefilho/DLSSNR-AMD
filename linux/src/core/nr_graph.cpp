@@ -1478,6 +1478,9 @@ struct NrSession {
     std::map<int, size_t> vsize;
     // Bytes a slot's readers reach past its size, which must stay zero.
     std::map<int, size_t> overread;
+    // Of an over-read slot, the bytes at its start that its producer writes whole every frame. Only what follows them
+    // has to stay zero, so only that is kept for the slot all frame. A slot not named here is kept whole.
+    std::map<int, size_t> rewritten;
     // Slots the lowering names but the kernel it chose never touches (the
     // separate pass it replaced would have), with the step that chose it: the
     // fused image input never reads the lift slot, the fused image output never
@@ -1986,6 +1989,7 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
     };
     vsize.clear();
     overread.clear();
+    rewritten.clear();
     dead.clear();
     for (const Step& s : plan) {
         const Shape sh = shape_of(s);
@@ -2020,6 +2024,11 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
             // zero - NVIDIA's own capture has them at exactly zero. See
             // `overread` below.
             overread[k] = std::max(overread[k], vsize[k]);
+            // The slot is a raster of 4x4 tiles. When a row of it has no padding columns (its width is the pooled
+            // one), every tile row above the first padding row is written whole.
+            const size_t pooled_w = size_t(s.W) / 2, pooled_h = size_t(s.H) / 2;
+            if (host_boundary && s.W % 2 == 0 && pooled_w % 8 == 0 && ds_out_tokens(s, 0) % pooled_w == 0)
+                rewritten[k] = std::min(vsize[k], pooled_h / 4 * 4 * pooled_w * size_t(sh.N));
             continue;
         }
         // **The pre-block is a `_ds` the size model does not see as one.** Its
@@ -3207,6 +3216,7 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
                         }
                         const int vk = ups_key(s.block);
                         overread[vk] = std::max(overread[vk], std::max(vsize[vk], size_t(pv.M) * pv.C));
+                        rewritten[vk] = size_t(pv.W) * pv.H * pv.C;
                     } else {
                     dv.kern = "upsview";
                     dv.gx = (pv.M * (NR_UPSVIEW_VEC ? pv.C / 16u : pv.C) + 63u) / 64u; dv.gy = dv.gz = 1;
@@ -4881,8 +4891,14 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
         // is behind a barrier, i.e. strictly before the next value's first.
         // Over-read slots: their size grows to what is read, and they live all
         // frame, so the bytes past what is written are never anyone else's.
+        // The part of one that is written every frame (`rewritten`) is needed only as long as any other value: the
+        // largest-first plan below gives it that lifetime, `head`, and keeps the rest all frame.
+        std::map<int, std::pair<int, int>> head;
         for (const auto& o : overread)
-            if (span.count(o.first)) span[o.first] = {0, nd};
+            if (span.count(o.first)) {
+                if (rewritten.count(o.first) && rewritten.at(o.first) / 256 * 256) head[o.first] = span[o.first];
+                span[o.first] = {0, nd};
+            }
         auto reserved0 = [&](int k) {
             const size_t v = vsize.count(k) ? vsize.at(k) : 0;
             return align(std::max(v, overread.count(k) ? overread.at(k) : size_t(0)), 256);
@@ -4976,9 +4992,10 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
             std::vector<int> stretch_end(size_t(nd) + 1);
             for (int f = nd; f >= 0; --f)
                 stretch_end[size_t(f)] = (f + 1 < nd && arena_joined[size_t(f)]) ? stretch_end[size_t(f) + 1] : f;
-            for (auto& kv : span)
-                if (kv.second.second >= 0 && kv.second.second < nd)
-                    kv.second.second = stretch_end[size_t(kv.second.second)];
+            for (auto* spans : {&span, &head})
+                for (auto& kv : *spans)
+                    if (kv.second.second >= 0 && kv.second.second < nd)
+                        kv.second.second = stretch_end[size_t(kv.second.second)];
         }
         std::vector<std::pair<size_t, size_t>> free_blocks;   // offset, size
         std::vector<std::pair<int, std::pair<size_t, size_t>>> live;   // last dispatch, block
@@ -5042,7 +5059,7 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
         // The smaller arena of the two is kept (the first fit on a tie): 4K CC_SMALL_FP8 596 -> 566 MB, the first
         // fit's holes between long-lived values.
         {
-            struct Placed { int a, z; size_t off, size; };
+            struct Placed { int a, z; size_t off, size; bool cold; };
             std::vector<Placed> placed;
             std::map<int, size_t> by_size;
             size_t high2 = 0;
@@ -5055,24 +5072,33 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
             });
             const int gap = int(NR_ARENA_COLD);
             for (int k : bs) {
-                const int a = span[k].first, z = span[k].second;
                 const size_t need = reserved(k);
                 const bool cold = need < size_t(NR_ARENA_COLD_MAX);
-                std::vector<std::pair<size_t, size_t>> busy;
+                // One piece, or two with lifetimes of their own when only the end has to stay zero.
+                struct Piece { int a, z; size_t at, size; };
+                std::vector<Piece> pieces;
+                const size_t cut = head.count(k) ? std::min(rewritten.at(k) / 256 * 256, need) : 0;
+                if (cut) pieces.push_back({head.at(k).first, head.at(k).second, 0, cut});
+                if (cut < need) pieces.push_back({span[k].first, span[k].second, cut, need - cut});
+                // The offsets of the slot that would put one of its pieces on a value it cannot share with: (from, to)
+                std::vector<std::pair<int64_t, int64_t>> busy;
                 for (const Placed& q : placed) {
-                    const bool qcold = q.size < size_t(NR_ARENA_COLD_MAX);
-                    const bool apart = q.z + (cold ? gap : 0) < a || z + (qcold ? gap : 0) < q.a;
-                    if (!apart) busy.push_back({q.off, q.off + q.size});
+                    const bool qcold = q.cold;
+                    for (const Piece& p : pieces) {
+                        const bool apart = q.z + (cold ? gap : 0) < p.a || p.z + (qcold ? gap : 0) < q.a;
+                        if (!apart)
+                            busy.push_back({int64_t(q.off) - int64_t(p.at + p.size), int64_t(q.off + q.size) - int64_t(p.at)});
+                    }
                 }
                 std::sort(busy.begin(), busy.end());
-                size_t off = 0;
+                int64_t off = 0;
                 for (const auto& b : busy) {
-                    if (off + need <= b.first) break;
+                    if (off <= b.first) break;
                     off = std::max(off, b.second);
                 }
-                placed.push_back({a, z, off, need});
-                by_size[k] = off;
-                high2 = std::max(high2, off + need);
+                for (const Piece& p : pieces) placed.push_back({p.a, p.z, size_t(off) + p.at, p.size, cold});
+                by_size[k] = size_t(off);
+                high2 = std::max(high2, size_t(off) + need);
             }
             if (high2 < high) {
                 for (const auto& kv : by_size) arena_layout[kv.first] = kv.second;
