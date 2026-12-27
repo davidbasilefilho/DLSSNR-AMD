@@ -4,7 +4,7 @@ brief = """
 Estimate how long an automated job takes, from the code alone. Your numbers are compared with the real ones, so an honest \
 guess with its range is the useful result. Work alone, with no other agents, and run nothing of the job.
 
-The job, each part alone on one desktop machine, without its wait in the queue of `gpu.sh`:
+The job, each part alone on one desktop machine, without its wait in the queue of the machine:
 
 1. `scripts/dumpz.py cut` cuts the training crops out of a recorded video of 1920x1080, about 60 frames a second. The result \
 has 1160 pairs of crops.

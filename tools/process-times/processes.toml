@@ -1,8 +1,8 @@
 # One entry for each process: what it does and a pattern that finds its command in the journal.
 
 [fit_turn]
-what = "one turn of teaching the end of the network, 200 s of it on the steps, with its inputs and its check"
-command = 'NC=260 .*tail\.py \S+ 200 '
+what = "one turn of teaching the end of the network, 145 s of it on the steps, with its inputs and its check"
+command = 'NC=260 .*tail\.py \S+ 145 '
 
 [cut_crops]
 what = "the training crops, cut from the recording and packed"
