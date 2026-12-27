@@ -34,7 +34,6 @@
 #include <new>
 #include <stdexcept>
 #include <string>
-#include <string_view>
 #include <algorithm>
 #include <vector>
 #ifdef NR_PIPELINE_STATS
@@ -452,7 +451,7 @@ struct Context {
     // costs a compile and never a wrong pipeline.
     VkPipelineCache pipeline_cache{};
     std::string pipeline_cache_path;
-    size_t pipeline_cache_on_disk = 0;   // hash of the file's bytes, 0 without a file
+    size_t pipeline_cache_saved = 0;   // size of what the file already holds
 
     void load_pipeline_cache(const std::string& path) {
         if (pipeline_cache || !device) return;
@@ -469,7 +468,6 @@ struct Context {
                     f.seekg(0);
                     f.read(blob.data(), n);
                     if (!f) blob.clear();
-                    else pipeline_cache_on_disk = std::hash<std::string_view>{}({blob.data(), blob.size()});
                 }
             }
         }
@@ -479,6 +477,9 @@ struct Context {
         // Not fatal: a device with no pipeline cache builds every pipeline.
         if (vkCreatePipelineCache(device, &ci, nullptr, &pipeline_cache) != VK_SUCCESS)
             pipeline_cache = VK_NULL_HANDLE;
+        else if (!blob.empty() &&
+                 vkGetPipelineCacheData(device, pipeline_cache, &pipeline_cache_saved, nullptr) != VK_SUCCESS)
+            pipeline_cache_saved = 0;
     }
 
     // Returns the size of the cache on disk, 0 when it could not be written.
@@ -487,12 +488,12 @@ struct Context {
         size_t bytes = 0;
         if (vkGetPipelineCacheData(device, pipeline_cache, &bytes, nullptr) != VK_SUCCESS || !bytes)
             return 0;
+        // A cache only grows, so the same size means nothing was compiled. The bytes cannot tell: on RADV
+        // they differ from run to run even then.
+        if (bytes == pipeline_cache_saved) return bytes;
         std::vector<char> blob(bytes);
         if (vkGetPipelineCacheData(device, pipeline_cache, &bytes, blob.data()) != VK_SUCCESS)
             return 0;
-        // Every start after the first ends with the bytes it loaded: writing them again would only wear the disk.
-        const size_t hash = std::hash<std::string_view>{}({blob.data(), bytes});
-        if (hash == pipeline_cache_on_disk) return bytes;
         // Through a temporary and a rename: two processes starting at once must
         // not leave a half-written file behind for the next one to read.
         const std::string tmp = pipeline_cache_path + ".tmp";
@@ -507,7 +508,7 @@ struct Context {
             nr::u8::remove(tmp);
             return 0;
         }
-        pipeline_cache_on_disk = hash;
+        pipeline_cache_saved = bytes;
         return bytes;
     }
 
