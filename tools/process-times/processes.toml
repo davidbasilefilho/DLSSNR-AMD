@@ -1,0 +1,25 @@
+# One entry for each process: what it does and a pattern that finds its command in the journal.
+
+[fit_turn]
+what = "one turn of teaching the end of the network, 200 s of it on the steps, with its inputs and its check"
+command = 'NC=260 .*tail\.py \S+ 200 '
+
+[cut_crops]
+what = "the training crops, cut from the recording and packed"
+command = 'dumpz\.py cut > '
+
+[answer_crops]
+what = "the answers of the original network to all the crops"
+command = 'dumpz\.py run > dn/run\.log'
+
+[judge_fit]
+what = "a fitted network judged in the runtime on the frames kept apart"
+command = 'evr\.py /dev/shm/dlssnr-fit/'
+
+[replay_build]
+what = "the replay tool, built with the whole runtime"
+command = 'rp/(mk|mkram)\.sh'
+
+[release]
+what = "patched/main built, checked for its picture and published"
+command = '(^|[/ ])dlssnr-release\.?$'

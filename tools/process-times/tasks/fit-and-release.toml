@@ -1,0 +1,94 @@
+# The fit of the end of the network, from the recording to the judged result, and a release of the fork.
+
+brief = """
+Estimate how long an automated job takes, from the code alone. Your numbers are compared with the real ones, so an honest \
+guess with its range is the useful result. Work alone, with no other agents, and run nothing of the job.
+
+The job, each part alone on one desktop machine, without its wait in the queue of `gpu.sh`:
+
+1. `scripts/dumpz.py cut` cuts the training crops out of a recorded video of 1920x1080, about 60 frames a second. The result \
+has 1160 pairs of crops.
+2. `scripts/dumpz.py run` lets the original network answer all of them on the graphics card, through the replay tool.
+3. One turn of the fit, as `scripts/tint.sh` starts it through `scripts/tl.sh`: `tail.py` with 260 crops of the ones above \
+and the end of the network from block 28 on. A turn that is not the last one.
+4. `scripts/evr.py`, started by `scripts/real.sh`: the fitted network judged in the real runtime, on 26 frames without and \
+17 with history.
+5. `scripts/rp/mk.sh` builds the replay tool with the whole runtime in `src/now/linux/src/core`.
+6. `release/dlssnr-release` builds, checks and publishes a version whose shaders are those of the original. The official \
+package is already downloaded.
+
+What you can read, all of it in this folder:
+
+- `src/now/`: the runtime and its build scripts.
+- `scripts/`: the fit in PyTorch, its judgement and the scripts that start them.
+- `release/`: the script that publishes.
+
+Say in a few sentences what each number rests on and which constants of the code you used.
+"""
+
+paths = ["linux/src/core", "linux/src/tools", "linux/build"]
+leave_out = ["*.md", "*.txt"]
+
+[targets]
+now = "6d1410bcc1a5"
+
+[[extra]]
+name = "scripts"
+what = "the folder of the fit, with tail.py in it"
+files = [
+  "tail.py", "common.py", "crops.py", "ops.py", "net.py", "start.py", "enc.py", "dec.py", "mid.py", "mm.py", "judge.py", "evm.py",
+  "ev.py", "evr.py", "expo.py", "dumpz.py", "tint.sh", "tl.sh", "real.sh", "q.sh", "rp/mk.sh", "rp/nr_replay.cpp",
+]
+
+[[extra]]
+name = "release"
+what = "the folder with dlssnr-release in it"
+files = ["dlssnr-release"]
+
+# Some comments of the runtime tell how long a start or a build took.
+[[comments]]
+files = "linux/src/core/*"
+action = "blank"
+
+# How often the timer looks, not how long a release takes.
+[[comments]]
+files = "release/dlssnr-release"
+pattern = "building it again every ten minutes"
+action = "keep"
+
+# `process` names the entry of processes.toml whose times are the real ones.
+[[questions]]
+id = "cut_crops"
+process = "cut_crops"
+unit = "s"
+ask = "part 1, cutting and packing the crops"
+
+[[questions]]
+id = "answer_crops"
+process = "answer_crops"
+unit = "s"
+ask = "part 2, the answers to all the crops"
+
+[[questions]]
+id = "fit_turn"
+process = "fit_turn"
+unit = "s"
+ask = "part 3, one turn, from its start to its end"
+
+[[questions]]
+id = "judge_fit"
+process = "judge_fit"
+unit = "s"
+ask = "part 4, the judgement on the card alone, without the export of the weights"
+
+[[questions]]
+id = "replay_build"
+process = "replay_build"
+unit = "s"
+ask = "part 5, the build of the replay tool"
+
+[[questions]]
+id = "release"
+process = "release"
+unit = "s"
+ask = "part 6, one release"
