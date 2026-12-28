@@ -3,10 +3,12 @@
 //
 //   nr_replay <install root> <network 0-3> <width> <height> <frames.rgba>
 //             [--motion <vectors.rg16f>] [--estimate] [--out <answer.rgba>] [--warm N --repeat N] [--reset-every N]
-//             [--from <width> <height>]
+//             [--from <width> <height>] [--every-answer]
 //
 // The frames are RGBA8 one after the other, the vectors one RG16F image a frame, in pixels, backward. Without --motion
 // the vectors are zero (a still camera); --estimate leaves them to the runtime's own estimator. NR_GPU picks the device.
+// The hash of the answers covers the first pass over the frames only. --every-answer covers the repeated ones too, for
+// faults that show once in thousands of frames; the times are then of no use.
 // Built like the product (linux/build/arch/rdna4.sh), with nr_runtime.cpp and nr_native_plan.cpp:
 //   c++ "${NR_PRODUCT_DEFINES[@]}" -std=c++17 -O2 -DNR_NO_MAIN=1 -DNR_INT4=1 -Ilinux/src/core linux/src/tools/nr_replay.cpp
 //       linux/src/core/nr_runtime.cpp linux/src/core/nr_native_plan.cpp -o nr_replay -lvulkan -pthread
@@ -60,7 +62,7 @@ int main(int argc, char** argv) try {
     const auto vectors = value("--motion") ? read_file(value("--motion")) : std::vector<uint8_t>(frame_bytes);
     const size_t count = frame_bytes ? frames.size() / frame_bytes : 0, moves = frame_bytes ? vectors.size() / frame_bytes : 0;
     if (!count || !moves) throw std::runtime_error("no whole frame in the input");
-    const bool estimate = find("--estimate") != 0;
+    const bool estimate = find("--estimate") != 0, every_answer = find("--every-answer") != 0;
     const size_t warm = size_t(number("--warm")), total = value("--repeat") ? warm + size_t(number("--repeat")) : count;
 
     if (!std::getenv("NR_GPU")) setenv("NR_GPU", "0", 1);
@@ -112,7 +114,8 @@ int main(int argc, char** argv) try {
 
     std::vector<double> whole, network, record;   // record: the processor's time to write the step's commands
     std::vector<uint8_t> answer(frame_bytes);
-    uint64_t hash = 14695981039346656037ull;   // FNV-1a of every answer
+    uint64_t hash = 14695981039346656037ull;   // FNV-1a of the answers
+    size_t answers = 0;
     for (size_t n = 0; n < total; ++n) {
         const size_t i = n % count;
         c.one_shot([&](VkCommandBuffer cmd) {
@@ -155,14 +158,15 @@ int main(int argc, char** argv) try {
             whole.push_back(double(t[3] - t[0]) * c.timestamp_period * 1e-6);
             network.push_back(double(t[2] - t[1]) * c.timestamp_period * 1e-6);
         }
-        if (n >= count) continue;
+        if (n >= count && !every_answer) continue;
+        ++answers;
         c.download(picture, answer.data(), frame_bytes);
-        if (out && std::fwrite(answer.data(), 1, frame_bytes, out) != frame_bytes) throw std::runtime_error("the answer was not written");
+        if (out && n < count && std::fwrite(answer.data(), 1, frame_bytes, out) != frame_bytes) throw std::runtime_error("the answer was not written");
         for (const uint8_t b : answer) hash = (hash ^ b) * 1099511628211ull;
     }
     if (out && std::fclose(out)) throw std::runtime_error("the answer was not written");
-    std::printf("%s: %.3f ms a frame, network %.3f ms, recorded in %.3f ms (median of %zu), answers %016llx\n", c.gpu_name.c_str(), median(whole),
-                median(network), median(record), whole.size(), static_cast<unsigned long long>(hash));
+    std::printf("%s: %.3f ms a frame, network %.3f ms, recorded in %.3f ms (median of %zu), %zu answers %016llx\n", c.gpu_name.c_str(), median(whole),
+                median(network), median(record), whole.size(), answers, static_cast<unsigned long long>(hash));
     std::fflush(stdout);
     std::_Exit(0);   // the runtime outlives the device it was given
 } catch (const std::exception& e) {
